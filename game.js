@@ -65,7 +65,13 @@ class LighthouseGame {
       y: 415,
       radius: 15,
       speed: 190,
+      maxHealth: 100,
       health: 100,
+      invulnerable: 0,
+      hitCooldown: 0,
+      damageFlash: 0,
+      knockbackX: 0,
+      knockbackY: 0,
       vx: 0,
       vy: 0,
       facing: 1,
@@ -136,6 +142,41 @@ class LighthouseGame {
     this.nextLightning = 2.5;
     this.lightningFlash = 0;
     this.thunderPulse = 0;
+
+    this.hazards = {
+      debris: {
+        active: true,
+        pieces: [
+          { x: 240, y: 300, vx: 95, vy: 18, radius: 9, originY: 300, rotation: 0 },
+          { x: 510, y: 200, vx: 115, vy: 24, radius: 10, originY: 200, rotation: 1 },
+          { x: 690, y: 360, vx: 82, vy: 15, radius: 8, originY: 360, rotation: 2 }
+        ]
+      },
+      ocean: {
+        active: true,
+        phase: "warning",
+        phaseTimer: 2.2,
+        cycleTimer: 0,
+        side: "left",
+        edgeWidth: 58
+      },
+      wind: {
+        active: true,
+        zones: [
+          { x: 330, y: 330, width: 150, height: 90, force: 95 },
+          { x: 650, y: 390, width: 130, height: 80, force: 115 }
+        ]
+      },
+      lightning: {
+        active: true,
+        phase: "warning",
+        phaseTimer: 2,
+        x: 520,
+        y: 330,
+        radius: 42,
+        pulse: 0
+      }
+    };
   }
 
   start() {
@@ -188,6 +229,48 @@ class LighthouseGame {
 
     player.x = Math.max(player.radius + 18, Math.min(WIDTH - player.radius - 18, player.x));
     player.y = Math.max(player.radius + 18, Math.min(HEIGHT - player.radius - 18, player.y));
+  }
+
+  takeDamage(amount, sourceX, sourceY, knockback = 210) {
+    const p = this.player;
+    if (p.invulnerable > 0 || this.state !== GameState.PLAYING) return false;
+
+    p.health = Math.max(0, p.health - amount);
+    p.invulnerable = 1.35;
+    p.hitCooldown = 1.35;
+    p.damageFlash = 0.38;
+
+    const dx = p.x - sourceX;
+    const dy = p.y - sourceY;
+    const distance = Math.hypot(dx, dy) || 1;
+    p.knockbackX = dx / distance * knockback;
+    p.knockbackY = dy / distance * knockback;
+
+    p.vx = p.knockbackX;
+    p.vy = p.knockbackY;
+
+    if (p.health <= 0) {
+      p.health = 0;
+      this.state = GameState.LOSE;
+    }
+    return true;
+
+  }
+
+  updatePlayerProtection(dt) {
+    const p = this.player;
+    p.invulnerable = Math.max(0, p.invulnerable - dt);
+    p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+    p.damageFlash = Math.max(0, p.damageFlash - dt);
+
+    if (p.knockbackX !== 0 || p.knockbackY !== 0) {
+      const response = 1 - Math.exp(-8 * dt);
+      p.knockbackX += (0 - p.knockbackX) * response;
+      p.knockbackY += (0 - p.knockbackY) * response;
+      this.movePlayer(p, p.knockbackX * dt, p.knockbackY * dt);
+      if (Math.abs(p.knockbackX) < 1) p.knockbackX = 0;
+      if (Math.abs(p.knockbackY) < 1) p.knockbackY = 0;
+    }
   }
 
   update(dt) {
@@ -282,7 +365,7 @@ class LighthouseGame {
         fog.x += (fog.x - p.x) * 0.018;
         fog.y += (fog.y - p.y) * 0.018;
       } else if (distance < p.radius + fog.radius) {
-        p.health -= 24 * dt;
+        this.takeDamage(10, fog.x, fog.y, 180);
       }
     }
 
@@ -372,6 +455,114 @@ class LighthouseGame {
       }
       this.nextLightning = 1.8 + Math.random() * (5.5 - this.weather.intensity * 2.5);
     }
+
+    this.updateHazards(dt);
+  }
+
+  updateHazards(dt) {
+    const hazard = this.hazards;
+
+    if (hazard.debris.active) {
+      for (const piece of hazard.debris.pieces) {
+        piece.x += piece.vx * dt;
+        piece.y += piece.vy * dt + Math.sin(this.elapsed * 2.2 + piece.rotation) * 12 * dt;
+
+        if (piece.x < -60 || piece.x > WIDTH + 60) {
+          piece.x = piece.vx > 0 ? -40 : WIDTH + 40;
+          piece.y = 280 + Math.random() * 170;
+        }
+
+        if (Math.hypot(this.player.x - piece.x, this.player.y - piece.y) < this.player.radius + piece.radius) {
+          this.takeDamage(12, piece.x, piece.y, 230);
+        }
+      }
+    }
+
+    if (hazard.ocean.active) {
+      hazard.ocean.phaseTimer -= dt;
+      if (hazard.ocean.phaseTimer <= 0) {
+        if (hazard.ocean.phase === "warning") {
+          hazard.ocean.phase = "danger";
+          hazard.ocean.phaseTimer = 1.0;
+        } else {
+          hazard.ocean.phase = "warning";
+          hazard.ocean.phaseTimer = 3.0;
+          hazard.ocean.side = hazard.ocean.side === "left" ? "right" : "left";
+        }
+      }
+
+      if (hazard.ocean.phase === "danger") {
+        const onLeftEdge = this.player.x < hazard.ocean.edgeWidth;
+        const onRightEdge = this.player.x > WIDTH - hazard.ocean.edgeWidth;
+        if ((hazard.ocean.side === "left" && onLeftEdge) ||
+            (hazard.ocean.side === "right" && onRightEdge)) {
+          this.takeDamage(18, this.player.x, this.player.y < 405 ? 320 : 500, 170);
+        }
+      }
+
+      // The outer edge is intentionally a narrow, telegraphed strike zone.
+      // Avoiding the marked edge removes all wave damage.
+    }
+
+    if (hazard.wind.active) {
+      for (const zone of hazard.wind.zones) {
+        if (Math.abs(this.player.x - zone.x) < zone.width / 2 &&
+            Math.abs(this.player.y - zone.y) < zone.height / 2) {
+          const side = this.player.x < zone.x ? -1 : 1;
+          const vertical = this.player.y < zone.y ? -1 : 1;
+          this.player.vx += side * zone.force * dt;
+          this.player.vy += vertical * zone.force * dt;
+        }
+      }
+    }
+
+    if (hazard.lightning.active) {
+      hazard.lightning.phaseTimer -= dt;
+      if (hazard.lightning.phaseTimer <= 0) {
+        if (hazard.lightning.phase === "warning") {
+          hazard.lightning.phase = "danger";
+          hazard.lightning.phaseTimer = 0.55;
+          hazard.lightning.pulse = 1;
+        } else {
+          hazard.lightning.phase = "warning";
+          hazard.lightning.phaseTimer = 2.4;
+          let nextX = 220 + Math.random() * 520;
+          let nextY = 290 + Math.random() * 150;
+          if (Math.hypot(nextX - this.player.x, nextY - this.player.y) < 115) {
+            nextX = nextX > this.player.x ? nextX + 130 : nextX - 130;
+            nextY = nextY > this.player.y ? nextY + 90 : nextY - 90;
+          }
+          nextX = Math.max(170, Math.min(WIDTH - 170, nextX));
+          nextY = Math.max(260, Math.min(470, nextY));
+          hazard.lightning.x = nextX;
+          hazard.lightning.y = nextY;
+        }
+      }
+
+      if (hazard.lightning.phase === "danger" &&
+          Math.hypot(this.player.x - hazard.lightning.x, this.player.y - hazard.lightning.y) < hazard.lightning.radius) {
+        this.takeDamage(20, hazard.lightning.x, hazard.lightning.y, 260);
+      }
+      hazard.lightning.pulse = Math.max(0, hazard.lightning.pulse - dt);
+    }
+  }
+
+  triggerWave(x, y) {
+    const wave = ctx.createLinearGradient(x, y, x, y + 60);
+    wave.addColorStop(0, "rgba(255, 255, 255, 0.1)");
+    wave.addColorStop(0.5, "rgba(255, 255, 255, 0.3)");
+    wave.addColorStop(1, "rgba(255, 255, 255, 0.1)");
+    ctx.fillStyle = wave;
+    ctx.fillRect(x - 50, y, 100, 60);
+  }
+
+  triggerLightningStrike(x, y, radius) {
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   render() {
@@ -453,6 +644,7 @@ class LighthouseGame {
     for (const fog of this.foglings) this.drawFogling(fog);
     this.drawKeeper();
     this.drawRain();
+    this.drawHazards();
   }
 
   drawStormGlow() {
@@ -841,64 +1033,96 @@ class LighthouseGame {
     }
   }
 
-  drawMaterial(material) {
+  drawHazards() {
+    const h = this.hazards;
+
     ctx.save();
-    ctx.translate(material.x, material.y);
-    ctx.rotate(material.pulse * 0.15);
 
-    const color = material.type === "copper" ? "#c98255" : material.type === "gear" ? "#9fb1b4" : "#82cfac";
-    ctx.shadowBlur = 14;
-    ctx.shadowColor = color;
-    ctx.fillStyle = color;
-
-    if (material.type === "gear") {
+    // Flying debris
+    for (const piece of h.debris.pieces) {
+      ctx.save();
+      ctx.translate(piece.x, piece.y);
+      ctx.rotate(piece.rotation + this.elapsed * 3);
+      ctx.fillStyle = "#b48d67";
+      ctx.strokeStyle = "#e2c7a1";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const angle = i * Math.PI / 4;
-        const radius = i % 2 === 0 ? 14 : 10;
-        const x = Math.cos(angle) * radius;
-        const y = Math.sin(angle) * radius;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
+      ctx.moveTo(-piece.radius, -piece.radius * 0.5);
+      ctx.lineTo(piece.radius * 0.7, -piece.radius);
+      ctx.lineTo(piece.radius, piece.radius * 0.6);
+      ctx.lineTo(-piece.radius * 0.4, piece.radius);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = "#26383d";
-      ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (material.type === "fuse") {
-      ctx.fillRect(-5, -14, 10, 28);
-      ctx.fillStyle = "#d7e5a3";
-      ctx.fillRect(-8, -10, 16, 4);
-      ctx.fillRect(-8, 6, 16, 4);
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(0, -15);
-      ctx.lineTo(12, -4);
-      ctx.lineTo(8, 13);
-      ctx.lineTo(-9, 12);
-      ctx.lineTo(-13, -5);
-      ctx.closePath();
-      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
 
-    ctx.restore();
-  }
+    // Wind zone warnings
+    for (const zone of h.wind.zones) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = "rgba(205, 236, 238, 0.75)";
+      ctx.fillStyle = "rgba(151, 201, 207, 0.09)";
+      ctx.setLineDash([10, 8]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(zone.x, zone.y, zone.width / 2, zone.height / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-  drawFogling(fog) {
+      for (let i = -2; i <= 2; i++) {
+        const y = zone.y + i * 16;
+        ctx.beginPath();
+        ctx.moveTo(zone.x - 48, y);
+        ctx.quadraticCurveTo(zone.x - 20, y - 8, zone.x + 32, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Ocean edge wave warning
     ctx.save();
-    ctx.translate(fog.x, fog.y);
-    ctx.shadowBlur = 18;
-    ctx.shadowColor = "rgba(118, 151, 170, 0.8)";
-    ctx.fillStyle = "rgba(128, 160, 174, 0.82)";
+    const oceanWidth = h.ocean.edgeWidth;
+    const leftDanger = h.ocean.phase === "danger" && h.ocean.side === "left";
+    const rightDanger = h.ocean.phase === "danger" && h.ocean.side === "right";
+    ctx.fillStyle = leftDanger ? "rgba(238, 169, 91, 0.38)" : "rgba(119, 190, 198, 0.10)";
+    ctx.fillRect(0, 320, oceanWidth, HEIGHT - 320);
+    ctx.fillStyle = rightDanger ? "rgba(238, 169, 91, 0.38)" : "rgba(119, 190, 198, 0.10)";
+    ctx.fillRect(WIDTH - oceanWidth, 320, oceanWidth, HEIGHT - 320);
+    ctx.strokeStyle = leftDanger || rightDanger ? "#ffbc66" : "rgba(185, 224, 224, 0.45)";
+    ctx.lineWidth = leftDanger || rightDanger ? 5 : 2;
+    ctx.setLineDash([8, 7]);
     ctx.beginPath();
-    ctx.arc(0, 0, fog.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#0c1b27";
+    ctx.moveTo(leftDanger ? oceanWidth : oceanWidth, 320);
+    ctx.lineTo(leftDanger ? oceanWidth : oceanWidth, HEIGHT);
+    ctx.moveTo(rightDanger ? WIDTH - oceanWidth : WIDTH - oceanWidth, 320);
+    ctx.lineTo(rightDanger ? WIDTH - oceanWidth : WIDTH - oceanWidth, HEIGHT);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Lightning warning then danger circle
+    const lightning = h.lightning;
+    ctx.save();
+    ctx.translate(lightning.x, lightning.y);
+    ctx.strokeStyle = lightning.phase === "danger" ? "#fff1a3" : "#e9a95f";
+    ctx.fillStyle = lightning.phase === "danger"
+      ? `rgba(255, 238, 143, ${0.12 + lightning.pulse * 0.22})`
+      : "rgba(233, 169, 95, 0.10)";
+    ctx.lineWidth = lightning.phase === "danger" ? 5 : 3;
+    ctx.setLineDash(lightning.phase === "warning" ? [8, 6] : []);
     ctx.beginPath();
-    ctx.arc(-6, -3, 2.5, 0, Math.PI * 2);
-    ctx.arc(6, -3, 2.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, lightning.radius, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = lightning.phase === "danger" ? "#fff4bd" : "#f1b66f";
+    ctx.font = "700 18px Trebuchet MS";
+    ctx.textAlign = "center";
+    ctx.fillText("!", 0, 7);
+    ctx.restore();
+
     ctx.restore();
   }
 
@@ -910,6 +1134,14 @@ class LighthouseGame {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(p.facing, 1);
+
+    if (p.invulnerable > 0 && Math.floor(p.invulnerable * 12) % 2 === 0) {
+      ctx.globalAlpha = 0.45;
+    }
+    if (p.damageFlash > 0) {
+      ctx.shadowColor = "#ff6f61";
+      ctx.shadowBlur = 20;
+    }
 
     ctx.fillStyle = "rgba(4, 12, 18, 0.28)";
     ctx.beginPath();
@@ -1026,10 +1258,15 @@ class LighthouseGame {
     ctx.fillStyle = "#dce9e4";
     ctx.font = "600 13px Trebuchet MS";
     ctx.fillText("KEEPER", 155, 40);
-    ctx.fillStyle = "#89c59c";
-    ctx.fillRect(155, 53, 92 * (this.player.health / 100), 10);
-    ctx.strokeStyle = "rgba(220, 233, 228, 0.5)";
-    ctx.strokeRect(154.5, 52.5, 93, 11);
+    ctx.fillStyle = this.player.health > 40 ? "#89c59c" : this.player.health > 20 ? "#d8b66d" : "#df7167";
+    ctx.fillRect(155, 53, 92 * (this.player.health / this.player.maxHealth), 10);
+    ctx.fillStyle = "#dce9e4";
+    ctx.font = "700 9px Trebuchet MS";
+    ctx.fillText(`${Math.ceil(this.player.health)} / ${this.player.maxHealth}`, 155, 74);
+    if (this.player.invulnerable > 0) {
+      ctx.fillStyle = "#ffe77a";
+      ctx.fillText(`PROTECTED ${this.player.invulnerable.toFixed(1)}s`, 205, 74);
+    }
 
     ctx.fillStyle = "rgba(5, 16, 27, 0.72)";
     ctx.fillRect(WIDTH - 205, 18, 187, 66);
@@ -1080,113 +1317,20 @@ class LighthouseGame {
     if (this.activeComponent) {
       const component = this.components[this.activeComponent];
       let instruction = `HOLD E — REPAIR ${component.name.toUpperCase()}`;
-
-      if (component.repaired) instruction = `${component.name.toUpperCase()} — RESTORED`;
-      else if (this.activeComponent === "mechanism" && !this.components.generator.repaired) {
-        instruction = "REPAIR THE ELECTRICAL GENERATOR FIRST";
-      } else if (this.activeComponent === "panel" && (!this.components.generator.repaired || !this.components.mechanism.repaired)) {
-        instruction = "RESTORE GENERATOR AND ROTATING MECHANISM FIRST";
-      }
-
-      ctx.fillStyle = "rgba(5, 16, 27, 0.92)";
-      ctx.fillRect(WIDTH / 2 - 210, HEIGHT - 66, 420, 48);
-      ctx.strokeStyle = "rgba(255, 224, 143, 0.42)";
-      ctx.strokeRect(WIDTH / 2 - 209.5, HEIGHT - 65.5, 420, 48);
-      ctx.fillStyle = "#ffe0a0";
-      ctx.font = "700 14px Trebuchet MS";
-      ctx.textAlign = "center";
-      ctx.fillText(instruction, WIDTH / 2, HEIGHT - 37);
-      ctx.textAlign = "left";
-    }
-
-    const materialsReady =
-      this.inventory.copper >= this.materialRequirements.copper &&
-      this.inventory.gear >= this.materialRequirements.gear &&
-      this.inventory.fuse >= this.materialRequirements.fuse;
-
-    let objective = "EXPLORE — COLLECT REPAIR MATERIALS";
-    if (!materialsReady) objective = "EXPLORE — COLLECT COPPER, GEARS & FUSES";
-    else if (!this.components.generator.repaired) objective = "REPAIR THE ELECTRICAL GENERATOR";
-    else if (!this.components.mechanism.repaired) objective = "REPAIR THE ROTATING MECHANISM";
-    else if (!this.components.panel.repaired) objective = "REPAIR THE CONTROL PANEL";
-    else objective = "HOLD SPACE — ALIGN THE BEAM";
-
-    ctx.fillStyle = "rgba(5, 16, 27, 0.82)";
-    ctx.fillRect(WIDTH / 2 - 180, 18, 360, 46);
-    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
-    ctx.strokeRect(WIDTH / 2 - 179.5, 18.5, 360, 46);
-    ctx.fillStyle = "#ffe0a0";
-    ctx.font = "700 13px Trebuchet MS";
-    ctx.textAlign = "center";
-    ctx.fillText(objective, WIDTH / 2, 38);
-
-    if (this.components.generator.repaired && this.components.mechanism.repaired && this.components.panel.repaired) {
-      ctx.fillStyle = "rgba(220, 233, 228, 0.18)";
-      ctx.fillRect(WIDTH / 2 - 105, 48, 210, 7);
-      ctx.fillStyle = this.beamAlignProgress > 70 ? "#83cfa1" : "#ffe77a";
-      ctx.fillRect(WIDTH / 2 - 105, 48, 210 * this.beamAlignProgress / 100, 7);
-    }
-    ctx.textAlign = "left";
-
-    if (this.activeComponent) {
-      const component = this.components[this.activeComponent];
-      let instruction = `HOLD E — REPAIR ${component.name.toUpperCase()}`;
-
-      if (component.repaired) instruction = `${component.name.toUpperCase()} — RESTORED`;
-      else if (this.activeComponent === "mechanism" && !this.components.generator.repaired) {
-        instruction = "REPAIR THE ELECTRICAL GENERATOR FIRST";
-      } else if (this.activeComponent === "panel" && (!this.components.generator.repaired || !this.components.mechanism.repaired)) {
-        instruction = "RESTORE GENERATOR AND ROTATING MECHANISM FIRST";
-      }
-
-      ctx.fillStyle = "rgba(5, 16, 27, 0.92)";
-      ctx.fillRect(WIDTH / 2 - 210, HEIGHT - 66, 420, 48);
-      ctx.strokeStyle = "rgba(255, 224, 143, 0.42)";
-      ctx.strokeRect(WIDTH / 2 - 209.5, HEIGHT - 65.5, 420, 48);
-      ctx.fillStyle = "#ffe0a0";
-      ctx.font = "700 14px Trebuchet MS";
-      ctx.textAlign = "center";
-      ctx.fillText(instruction, WIDTH / 2, HEIGHT - 37);
-      ctx.textAlign = "left";
+      ctx.fillStyle = "#dce9e4";
+      ctx.font = "600 10px Trebuchet MS";
+      ctx.fillText(instruction, WIDTH - 257, HEIGHT - 70);
     }
 
     ctx.restore();
-  }
 
-  drawPanel(title, subtitle, prompt) {
     ctx.save();
-    ctx.fillStyle = "rgba(3, 11, 18, 0.78)";
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#e7eee8";
-    ctx.font = "700 52px Georgia";
-    ctx.fillText(title, WIDTH / 2, 235);
+    if (this.player.damageFlash > 0) {
+      ctx.fillStyle = `rgba(235, 80, 70, ${this.player.damageFlash * 0.42})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
 
-    ctx.fillStyle = "#adc1c2";
-    ctx.font = "20px Trebuchet MS";
-    ctx.fillText(subtitle, WIDTH / 2, 278);
-
-    ctx.fillStyle = "#ffe77a";
-    ctx.font = "700 16px Trebuchet MS";
-    ctx.fillText(prompt, WIDTH / 2, 338);
-
-    ctx.fillStyle = "rgba(220, 233, 228, 0.55)";
-    ctx.font = "14px Trebuchet MS";
-    ctx.fillText("MOVE — WASD / ARROWS     BEACON — HOLD SPACE     PAUSE — P / ESC", WIDTH / 2, 378);
     ctx.restore();
   }
 }
-
-const game = new LighthouseGame();
-new Input();
-
-function gameLoop(timestamp) {
-  const dt = Math.min((timestamp - game.lastTime) / 1000 || 0, 0.033);
-  game.lastTime = timestamp;
-  game.update(dt);
-  game.render();
-  requestAnimationFrame(gameLoop);
-}
-
-requestAnimationFrame(gameLoop);
