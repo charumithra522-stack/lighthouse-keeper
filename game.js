@@ -197,8 +197,19 @@ class LighthouseGame {
   }
 
   start() {
+    const selectedLevel = this.levelNumber || 1;
     try { sessionStorage.removeItem(this.inventorySaveKey || "lighthouseKeeper.activeLevel.inventory.v1"); } catch (_) {}
     this.reset();
+    this.levelNumber = selectedLevel;
+    const missionSettings = {
+      1: { weather: "mild", duration: 600 },
+      2: { weather: "storm", duration: 540 },
+      3: { weather: "storm", duration: 480 },
+      4: { weather: "severe", duration: 420 }
+    };
+    const settings = missionSettings[selectedLevel] || missionSettings[1];
+    this.levelDuration = settings.duration;
+    this.setWeather(settings.weather);
     this.saveLevelInventory();
     this.state = GameState.PLAYING;
   }
@@ -665,6 +676,36 @@ class LighthouseGame {
     if (this.state === GameState.LOSE) this.drawPanel("LOST TO THE FOG", "The lighthouse went dark.", "PRESS ENTER TO TRY AGAIN");
 
     this.drawHud();
+  }
+
+  drawPanel(title, subtitle, prompt) {
+    const panelWidth = 520;
+    const panelHeight = 150;
+    const x = (WIDTH - panelWidth) / 2;
+    const y = (HEIGHT - panelHeight) / 2;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(4, 13, 24, 0.88)";
+    ctx.strokeStyle = "rgba(205, 226, 223, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, panelWidth, panelHeight, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#edf5f2";
+    ctx.font = "800 26px Trebuchet MS";
+    ctx.textAlign = "center";
+    ctx.fillText(title, WIDTH / 2, y + 48);
+
+    ctx.fillStyle = "#aec1bf";
+    ctx.font = "600 12px Trebuchet MS";
+    ctx.fillText(subtitle, WIDTH / 2, y + 78);
+
+    ctx.fillStyle = "#f2c76f";
+    ctx.font = "800 11px Trebuchet MS";
+    ctx.fillText(prompt, WIDTH / 2, y + 116);
+    ctx.restore();
   }
 
   drawWorld() {

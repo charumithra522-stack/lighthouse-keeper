@@ -72,6 +72,25 @@
     <canvas id="gameCanvas" width="960" height="500">
       Your browser does not support HTML5 Canvas.
     </canvas>
+
+    <section id="levelSelect" class="level-select" aria-label="Level selection">
+      <header class="level-select-header">
+        <div>
+          <span class="level-eyebrow">LIGHTHOUSE OPERATIONS</span>
+          <h1>Select Mission</h1>
+        </div>
+        <button id="levelSelectClose" class="icon-button" type="button" aria-label="Close level selection">×</button>
+      </header>
+
+      <div id="levelGrid" class="level-grid" role="list"></div>
+
+      <footer class="level-select-footer">
+        <span id="progressSummary">1 of 4 missions unlocked</span>
+        <button id="resetProgress" type="button">Reset Progress</button>
+      </footer>
+    </section>
+
+    <button id="missionsButton" type="button" aria-label="Open level selection" title="Open mission selection">▦ <span>Missions</span></button>
   </main>
   <script src="game.js"></script>
   <script src="script.js"></script>
