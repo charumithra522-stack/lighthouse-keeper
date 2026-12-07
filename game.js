@@ -231,10 +231,10 @@ class LighthouseGame {
     this.reset();
     this.levelNumber = selectedLevel;
     const missionSettings = {
-      1: { weather: "mild", duration: 600 },
-      2: { weather: "storm", duration: 540 },
-      3: { weather: "storm", duration: 480 },
-      4: { weather: "severe", duration: 420 }
+      1: { weather: "mild", duration: 900 },
+      2: { weather: "storm", duration: 600 },
+      3: { weather: "storm", duration: 540 },
+      4: { weather: "severe", duration: 450 }
     };
     const settings = missionSettings[selectedLevel] || missionSettings[1];
     this.levelDuration = settings.duration;

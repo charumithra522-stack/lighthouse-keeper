@@ -65,50 +65,6 @@
     renderLevelCards();
   }
 
-  function setLevelDifficulty(level) {
-    game.levelNumber = level.id;
-    game.levelDuration = level.duration;
-    game.setWeather(level.weather);
-
-    if (typeof game.configureTutorialLevel === "function" && level.id === 1) {
-      game.configureTutorialLevel();
-    } else if (game.tutorial) {
-      game.tutorial.active = false;
-    }
-
-    if (typeof game.configureStormLevel === "function" && level.id === 2) {
-      game.configureStormLevel();
-    }
-
-    if (typeof game.configureBrokenBeaconLevel === "function" && level.id === 3) {
-      game.configureBrokenBeaconLevel();
-    }
-
-    if (typeof game.configureFinalStormLevel === "function" && level.id === 4) {
-      game.configureFinalStormLevel();
-    }
-
-    const difficultyScale = level.id;
-    game.foglings.forEach((fog, index) => {
-      fog.vx = (fog.vx || 20) * (1 + (difficultyScale - 1) * 0.12);
-      fog.radius = 12 + index * 0.5 + (difficultyScale - 1);
-    });
-  }
-
-  function startLevel(levelId) {
-    const level = LEVELS.find(item => item.id === levelId);
-    if (!level || levelId > progress.unlockedLevel) return;
-
-    game.__progressRecorded = false;
-    game.start();
-    setLevelDifficulty(level);
-
-    const levelSelect = document.getElementById("levelSelect");
-    if (levelSelect) levelSelect.classList.remove("open");
-
-    updateHudLabels();
-  }
-
   function starsMarkup(count) {
     return [1, 2, 3].map(star => `<span aria-hidden="true">${star <= count ? "★" : "☆"}</span>`).join("");
   }
@@ -150,6 +106,35 @@
     if (summary) summary.textContent = `${progress.unlockedLevel} of ${LEVELS.length} missions unlocked`;
   }
 
+  let victoryShownForLevel = null;
+
+  function showVictory() {
+    if (!game || game.state !== GameState.WIN) return;
+    const levelId = Math.max(1, Math.min(4, game.levelNumber || 1));
+    if (victoryShownForLevel === levelId) return;
+    victoryShownForLevel = levelId;
+
+    completeCurrentLevel();
+    const level = LEVELS.find(item => item.id === levelId);
+    const stars = Number(progress.completed[levelId]) || 1;
+
+    document.getElementById("victoryTitle").textContent = levelId === 4 ? "Campaign Complete" : "The Light is Restored";
+    document.getElementById("victoryStars").textContent = [1, 2, 3].map(index => index <= stars ? "★" : "☆").join("");
+    document.getElementById("victorySummary").textContent = `${level.name} complete — your best score is ${Number(progress.scores[levelId] || 0).toLocaleString()} points. ${levelId < 4 ? `Mission ${String(levelId + 1).padStart(2, "0")} is now unlocked.` : "All lighthouse missions are complete."}`;
+
+    const nextButton = document.getElementById("nextLevelButton");
+    if (levelId < 4) {
+      nextButton.hidden = false;
+      nextButton.textContent = `Next: Mission ${String(levelId + 1).padStart(2, "0")}`;
+    } else {
+      nextButton.hidden = true;
+    }
+
+    const victory = document.getElementById("victoryScreen");
+    victory?.classList.add("open");
+    victory?.setAttribute("aria-hidden", "false");
+  }
+
   function openLevelSelect() {
     renderLevelCards();
     const levelSelect = document.getElementById("levelSelect");
@@ -168,6 +153,89 @@
     if (hudScore) hudScore.textContent = String(Math.round(game.score || 0)).padStart(4, "0");
   }
 
+  let pendingLevelId = 1;
+
+  function missionObjectives(levelId) {
+    return {
+      1: "Collect repair resources, restore all three lighthouse systems, then hold SPACE to activate the beacon.",
+      2: "Navigate moderate storm hazards and repair the generator, mechanism, and control panel.",
+      3: "Restore the generator, control panel, and mechanism in sequence. Survive temporary power loss.",
+      4: "Restore the systems in sequence, survive simultaneous storm hazards, and align the beacon east."
+    }[levelId];
+  }
+
+  function formatTime(seconds) {
+    return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  function showLevelIntro(levelId) {
+    const level = LEVELS.find(item => item.id === levelId);
+    if (!level || levelId > progress.unlockedLevel) return;
+
+    pendingLevelId = levelId;
+    document.getElementById("introEyebrow").textContent = `MISSION ${String(level.id).padStart(2, "0")}`;
+    document.getElementById("introTitle").textContent = level.name;
+    document.getElementById("introDescription").textContent = level.description;
+    document.getElementById("introObjectives").textContent = missionObjectives(level.id);
+    document.getElementById("introDifficulty").textContent = `Difficulty: ${level.difficulty}`;
+    document.getElementById("introTimer").textContent = `Time: ${formatTime(level.duration)}`;
+
+    const levelSelect = document.getElementById("levelSelect");
+    if (levelSelect) levelSelect.classList.remove("open");
+
+    const victory = document.getElementById("victoryScreen");
+    victory?.classList.remove("open");
+    victory?.setAttribute("aria-hidden", "true");
+
+    const intro = document.getElementById("levelIntro");
+    intro?.classList.add("open");
+    intro?.setAttribute("aria-hidden", "false");
+  }
+
+  function startLevel(levelId) {
+    const level = LEVELS.find(item => item.id === levelId);
+    if (!level || levelId > progress.unlockedLevel) return;
+
+    pendingLevelId = levelId;
+    showLevelIntro(levelId);
+  }
+
+  function setLevelDifficulty(level) {
+    game.levelNumber = level.id;
+    game.levelDuration = level.duration;
+    game.setWeather(level.weather);
+
+    if (level.id === 1 && typeof game.configureTutorialLevel === "function") {
+      game.configureTutorialLevel();
+    } else if (game.tutorial) {
+      game.tutorial.active = false;
+    }
+
+    if (level.id === 2 && typeof game.configureStormLevel === "function") game.configureStormLevel();
+    if (level.id === 3 && typeof game.configureBrokenBeaconLevel === "function") game.configureBrokenBeaconLevel();
+    if (level.id === 4 && typeof game.configureFinalStormLevel === "function") game.configureFinalStormLevel();
+  }
+
+  function beginPendingLevel() {
+    victoryShownForLevel = null;
+    const level = LEVELS.find(item => item.id === pendingLevelId);
+    if (!level) return;
+
+    game.__progressRecorded = false;
+    game.levelNumber = level.id;
+    game.start();
+    setLevelDifficulty(level);
+
+    const intro = document.getElementById("levelIntro");
+    intro?.classList.remove("open");
+    intro?.setAttribute("aria-hidden", "true");
+    const victory = document.getElementById("victoryScreen");
+    victory?.classList.remove("open");
+    victory?.setAttribute("aria-hidden", "true");
+
+    updateHudLabels();
+  }
+
   window.LevelSelection = Object.freeze({
     LEVELS,
     open: openLevelSelect,
@@ -184,6 +252,23 @@
     const closeButton = document.getElementById("levelSelectClose");
     const resetButton = document.getElementById("resetProgress");
     const missionsButton = document.getElementById("missionsButton");
+    document.getElementById("beginLevel")?.addEventListener("click", beginPendingLevel);
+    document.getElementById("replayLevelButton")?.addEventListener("click", () => {
+      pendingLevelId = game.levelNumber || pendingLevelId;
+      beginPendingLevel();
+    });
+    document.getElementById("nextLevelButton")?.addEventListener("click", () => {
+      const nextId = Math.min(4, (game.levelNumber || 1) + 1);
+      if (nextId <= progress.unlockedLevel) {
+        pendingLevelId = nextId;
+        showLevelIntro(nextId);
+      }
+    });
+    document.getElementById("victoryMissionsButton")?.addEventListener("click", () => {
+      document.getElementById("victoryScreen")?.classList.remove("open");
+      document.getElementById("victoryScreen")?.setAttribute("aria-hidden", "true");
+      openLevelSelect();
+    });
 
     if (closeButton) closeButton.addEventListener("click", () => {
       document.getElementById("levelSelect")?.classList.remove("open");
@@ -200,7 +285,7 @@
 
     openLevelSelect();
     setInterval(() => {
-      if (game.state === GameState.WIN) completeCurrentLevel();
+      if (game.state === GameState.WIN) showVictory();
       updateHudLabels();
     }, 100);
   });

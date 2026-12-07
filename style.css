@@ -271,6 +271,58 @@ body {
   border-color: rgba(242, 199, 111, 0.38);
 }
 
+.level-intro,
+.victory-screen {
+  position: absolute;
+  z-index: 25;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, rgba(72, 126, 139, 0.24), transparent 24rem), rgba(3, 10, 18, 0.82);
+  backdrop-filter: blur(5px);
+  transition: opacity 280ms ease, visibility 280ms ease;
+}
+
+.level-intro.open,
+.victory-screen.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.transition-panel {
+  width: min(520px, calc(100% - 40px));
+  border: 1px solid rgba(191, 215, 211, 0.22);
+  border-radius: 16px;
+  padding: 28px 32px;
+  text-align: center;
+  background: linear-gradient(145deg, rgba(13, 38, 52, 0.98), rgba(6, 21, 34, 0.98));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  transform: translateY(18px) scale(0.98);
+  transition: transform 360ms cubic-bezier(.2,.8,.2,1);
+}
+
+.level-intro.open .transition-panel,
+.victory-screen.open .transition-panel { transform: translateY(0) scale(1); }
+
+.transition-eyebrow { color: #f0c878; font-size: 10px; font-weight: 800; letter-spacing: 0.18em; }
+.transition-panel h1 { margin: 8px 0 10px; color: #edf5f2; font-size: clamp(28px, 4vw, 44px); }
+.transition-description { min-height: 24px; margin: 0 auto 18px; color: #b6c7c4; line-height: 1.55; }
+.intro-objectives { margin: 16px 0; border-block: 1px solid rgba(184, 215, 215, 0.12); padding: 12px; }
+.intro-objectives strong { display: block; color: #ffe0a0; line-height: 1.5; }
+.intro-meta { display: flex; justify-content: center; gap: 24px; margin-bottom: 18px; color: #9fb2b1; font-size: 11px; }
+.transition-primary,
+.transition-secondary { height: 42px; border-radius: 7px; padding: 0 18px; font: 800 11px "Trebuchet MS", sans-serif; cursor: pointer; }
+.transition-primary { border: 1px solid rgba(242, 199, 111, 0.48); color: #fff1c5; background: linear-gradient(180deg, rgba(83, 119, 105, 0.98), rgba(43, 78, 71, 0.98)); }
+.transition-secondary { border: 1px solid rgba(184, 215, 215, 0.18); color: #edf5f2; background: rgba(24, 51, 64, 0.92); }
+.transition-primary:hover,
+.transition-secondary:hover { filter: brightness(1.12); }
+.victory-stars { margin: 8px 0 12px; color: #f2c76f; font-size: 34px; letter-spacing: 8px; }
+.victory-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+
 @media (max-width: 820px) {
   .game-hud { grid-template-rows: 64px 28px 18px; padding-inline: 6px; }
   .hud-card { min-width: 58px; padding-inline: 5px; }

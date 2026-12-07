@@ -90,6 +90,37 @@
       </footer>
     </section>
 
+    <section id="levelIntro" class="level-intro" aria-label="Level introduction" aria-hidden="true">
+      <div class="transition-panel intro-panel">
+        <span id="introEyebrow" class="transition-eyebrow">MISSION 01</span>
+        <h1 id="introTitle">First Light</h1>
+        <p id="introDescription" class="transition-description"></p>
+        <div class="intro-objectives">
+          <span class="hud-label">MISSION OBJECTIVES</span>
+          <strong id="introObjectives"></strong>
+        </div>
+        <div class="intro-meta">
+          <span id="introDifficulty">Difficulty: Easy</span>
+          <span id="introTimer">Time: 15:00</span>
+        </div>
+        <button id="beginLevel" class="transition-primary" type="button">Begin Mission</button>
+      </div>
+    </section>
+
+    <section id="victoryScreen" class="victory-screen" aria-label="Mission victory" aria-hidden="true">
+      <div class="transition-panel victory-panel">
+        <span class="transition-eyebrow">MISSION COMPLETE</span>
+        <h1 id="victoryTitle">The Light is Restored</h1>
+        <div id="victoryStars" class="victory-stars" aria-label="Mission rating">★★★</div>
+        <p id="victorySummary" class="transition-description"></p>
+        <div class="victory-actions">
+          <button id="nextLevelButton" class="transition-primary" type="button">Next Mission</button>
+          <button id="replayLevelButton" class="transition-secondary" type="button">Replay Mission</button>
+          <button id="victoryMissionsButton" class="transition-secondary" type="button">Mission Select</button>
+        </div>
+      </div>
+    </section>
+
     <button id="missionsButton" type="button" aria-label="Open level selection" title="Open mission selection">▦ <span>Missions</span></button>
   </main>
   <script src="game.js"></script>
