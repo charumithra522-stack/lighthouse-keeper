@@ -39,6 +39,11 @@ class Input {
       if (event.code === "KeyR") {
         game.start();
       }
+
+      const weatherPreset = { Digit1: "mild", Digit2: "storm", Digit3: "severe" }[event.code];
+      if (weatherPreset && typeof game !== "undefined") {
+        game.setWeather(weatherPreset);
+      }
     });
 
     window.addEventListener("keyup", (event) => keys.delete(event.code));
@@ -122,6 +127,15 @@ class LighthouseGame {
       { x: 730, y: 210, radius: 18, vx: -38, vy: 0, range: 70, originX: 730 }
     ];
     this.elapsed = 0;
+    this.weatherPresets = {
+      mild: { intensity: 0.35, rainSpeed: 220, wind: 12, lightningChance: 0.025, cloudSpeed: 7, flash: 0 },
+      storm: { intensity: 0.75, rainSpeed: 360, wind: 34, lightningChance: 0.07, cloudSpeed: 18, flash: 0 },
+      severe: { intensity: 1, rainSpeed: 520, wind: 58, lightningChance: 0.13, cloudSpeed: 28, flash: 0 }
+    };
+    this.weather = { ...this.weatherPresets.storm };
+    this.nextLightning = 2.5;
+    this.lightningFlash = 0;
+    this.thunderPulse = 0;
   }
 
   start() {
@@ -180,6 +194,7 @@ class LighthouseGame {
     if (this.state !== GameState.PLAYING) return;
 
     this.elapsed += dt;
+    this.updateWeather(dt);
     const p = this.player;
 
     let dx = 0;
@@ -340,6 +355,25 @@ class LighthouseGame {
     this.ePressed = false;
   }
 
+  setWeather(name) {
+    if (!this.weatherPresets[name]) return;
+    this.weather = { ...this.weatherPresets[name] };
+  }
+
+  updateWeather(dt) {
+    this.nextLightning -= dt;
+    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+    this.thunderPulse = Math.max(0, this.thunderPulse - dt * 1.4);
+
+    if (this.nextLightning <= 0) {
+      if (Math.random() < this.weather.lightningChance) {
+        this.lightningFlash = 0.8 + this.weather.intensity * 0.2;
+        this.thunderPulse = 0.5 + this.weather.intensity * 0.5;
+      }
+      this.nextLightning = 1.8 + Math.random() * (5.5 - this.weather.intensity * 2.5);
+    }
+  }
+
   render() {
     this.drawWorld();
 
@@ -430,8 +464,8 @@ class LighthouseGame {
   }
 
   drawClouds() {
-    const drift = (this.elapsed * 5) % 110;
-    ctx.fillStyle = "rgba(25, 47, 67, 0.84)";
+    const drift = (this.elapsed * this.weather.cloudSpeed) % 180;
+    ctx.fillStyle = `rgba(18, 38, 57, ${0.72 + this.weather.intensity * 0.2})`;
     const clouds = [[-90 + drift, 85, 120], [135 + drift * 0.35, 55, 150], [420 - drift * 0.25, 92, 135], [720 - drift * 0.18, 48, 170]];
     for (const [x, y, size] of clouds) {
       ctx.beginPath();
@@ -509,7 +543,11 @@ class LighthouseGame {
       ctx.strokeStyle = `rgba(154, 198, 202, ${0.3 - row * 0.025})`;
       ctx.beginPath();
       for (let x = -20; x < WIDTH + 30; x += 30) {
-        const wave = Math.sin(x * 0.035 + this.elapsed * (1.2 + row * 0.08) + row) * 3;
+        const wave = Math.sin(
+          x * 0.035 +
+          this.elapsed * (1.2 + row * 0.08 + this.weather.intensity) +
+          row
+        ) * (3 + this.weather.intensity * 4);
         ctx.moveTo(x, y + wave);
         ctx.quadraticCurveTo(x + 12, y - 4 + wave, x + 24, y + wave);
       }
@@ -569,17 +607,53 @@ class LighthouseGame {
 
   drawRain() {
     ctx.save();
-    ctx.strokeStyle = "rgba(174, 210, 215, 0.16)";
-    ctx.lineWidth = 1;
-    const offset = (this.elapsed * 150) % 28;
-    for (let x = -100; x < WIDTH + 100; x += 28) {
-      for (let y = -40, y2 = 0; y < HEIGHT; y += 28, y2 += 14) {
+    const spacing = 28 - this.weather.intensity * 9;
+    const rainOffset = (this.elapsed * this.weather.rainSpeed) % spacing;
+    const windOffset = this.weather.wind * 0.55;
+
+    ctx.strokeStyle = `rgba(190, 220, 225, ${0.12 + this.weather.intensity * 0.16})`;
+    ctx.lineWidth = 0.8 + this.weather.intensity * 0.7;
+
+    for (let x = -140; x < WIDTH + 140; x += spacing) {
+      for (let y = -60; y < HEIGHT + 60; y += spacing * 1.35) {
+        const rowOffset = (Math.floor(x / spacing) % 3) * spacing * 0.35;
+        const startX = x + rowOffset + rainOffset * 0.08;
+        const startY = y + rainOffset;
         ctx.beginPath();
-        ctx.moveTo(x + offset * 0.18, y + offset);
-        ctx.lineTo(x - 5 + offset * 0.18, y + 12 + offset);
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(startX - windOffset, startY + 10 + this.weather.intensity * 9);
         ctx.stroke();
       }
     }
+
+    if (this.thunderPulse > 0) {
+      ctx.fillStyle = `rgba(120, 155, 174, ${this.thunderPulse * 0.035})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+
+    if (this.lightningFlash > 0) {
+      ctx.fillStyle = `rgba(220, 235, 255, ${this.lightningFlash * 0.22})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      this.drawLightning();
+    }
+
+    ctx.restore();
+  }
+
+  drawLightning() {
+    const startX = 690 + Math.sin(this.elapsed * 7) * 90;
+    ctx.save();
+    ctx.strokeStyle = "rgba(235, 245, 255, 0.92)";
+    ctx.lineWidth = 3;
+    ctx.shadowColor = "#dcecff";
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.moveTo(startX, 0);
+    ctx.lineTo(startX - 28, 62);
+    ctx.lineTo(startX + 8, 118);
+    ctx.lineTo(startX - 18, 175);
+    ctx.lineTo(startX + 20, 230);
+    ctx.stroke();
     ctx.restore();
   }
 
