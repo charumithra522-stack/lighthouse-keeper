@@ -65,6 +65,12 @@
     game.levelDuration = level.duration;
     game.setWeather(level.weather);
 
+    if (typeof game.configureTutorialLevel === "function" && level.id === 1) {
+      game.configureTutorialLevel();
+    } else if (game.tutorial) {
+      game.tutorial.active = false;
+    }
+
     const difficultyScale = level.id;
     game.foglings.forEach((fog, index) => {
       fog.vx = (fog.vx || 20) * (1 + (difficultyScale - 1) * 0.12);
