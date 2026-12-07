@@ -75,6 +75,10 @@
       game.configureStormLevel();
     }
 
+    if (typeof game.configureBrokenBeaconLevel === "function" && level.id === 3) {
+      game.configureBrokenBeaconLevel();
+    }
+
     const difficultyScale = level.id;
     game.foglings.forEach((fog, index) => {
       fog.vx = (fog.vx || 20) * (1 + (difficultyScale - 1) * 0.12);
