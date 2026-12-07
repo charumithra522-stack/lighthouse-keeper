@@ -100,13 +100,21 @@ class LighthouseGame {
     this.activeComponent = null;
     this.ePressed = false;
     this.beaconAngle = -Math.PI / 2;
+    this.beaconTarget = 0;
     this.beaconCharge = 100;
     this.beaconActive = false;
-    this.collected = 0;
-    this.shards = [
-      { x: 310, y: 390, radius: 12, collected: false, pulse: 0 },
-      { x: 470, y: 235, radius: 12, collected: false, pulse: 1.8 },
-      { x: 680, y: 420, radius: 12, collected: false, pulse: 3.6 }
+    this.beamAlignProgress = 0;
+    this.operational = false;
+    this.inventory = { copper: 0, gear: 0, fuse: 0 };
+    this.materialRequirements = { copper: 3, gear: 2, fuse: 2 };
+    this.materials = [
+      { type: "copper", x: 290, y: 390, radius: 12, collected: false, pulse: 0 },
+      { type: "gear", x: 470, y: 330, radius: 12, collected: false, pulse: 1 },
+      { type: "fuse", x: 680, y: 420, radius: 12, collected: false, pulse: 2 },
+      { type: "copper", x: 205, y: 355, radius: 12, collected: false, pulse: 2.8 },
+      { type: "gear", x: 575, y: 300, radius: 12, collected: false, pulse: 3.5 },
+      { type: "fuse", x: 750, y: 330, radius: 12, collected: false, pulse: 4.2 },
+      { type: "copper", x: 380, y: 450, radius: 12, collected: false, pulse: 5 }
     ];
     this.foglings = [
       { x: 390, y: 430, radius: 18, vx: 48, vy: 0, range: 85, originX: 390 },
@@ -211,14 +219,19 @@ class LighthouseGame {
 
     this.updateComponents(dt);
 
-    this.beaconActive = keys.has("Space") && this.beaconCharge > 0 && this.components.panel.active;
+    this.beaconActive =
+      keys.has("Space") &&
+      this.beaconCharge > 0 &&
+      this.components.generator.repaired &&
+      this.components.mechanism.repaired &&
+      this.components.panel.repaired;
 
-    for (const shard of this.shards) {
-      shard.pulse += dt * 2;
-      if (!shard.collected && Math.hypot(p.x - shard.x, p.y - shard.y) < p.radius + shard.radius) {
-        shard.collected = true;
-        this.collected += 1;
-        p.health = Math.min(100, p.health + 12);
+    for (const material of this.materials) {
+      material.pulse += dt * 2;
+      if (!material.collected && Math.hypot(p.x - material.x, p.y - material.y) < p.radius + material.radius) {
+        material.collected = true;
+        this.inventory[material.type] += 1;
+        p.health = Math.min(100, p.health + 4);
       }
     }
 
@@ -263,26 +276,27 @@ class LighthouseGame {
       this.state = GameState.LOSE;
     }
 
-    const lighthouseRestored =
-      this.components.generator.active &&
-      this.components.mechanism.active &&
-      this.components.panel.active;
+    const lighthouseRepaired =
+      this.components.generator.repaired &&
+      this.components.mechanism.repaired &&
+      this.components.panel.repaired;
 
-    if (lighthouseRestored) {
-      ctx.save();
-      ctx.translate(this.lighthouse.x, this.lighthouse.y);
-      const beam = ctx.createLinearGradient(0, 0, 0, -300);
-      beam.addColorStop(0, "rgba(255, 239, 168, 0.44)");
-      beam.addColorStop(1, "rgba(255, 239, 168, 0)");
-      ctx.fillStyle = beam;
-      ctx.beginPath();
-      ctx.moveTo(-18, 0);
-      ctx.lineTo(-95, -300);
-      ctx.lineTo(95, -300);
-      ctx.lineTo(18, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+    if (lighthouseRepaired && this.beaconActive) {
+      const angleDifference = Math.atan2(
+        Math.sin(this.beaconAngle - this.beaconTarget),
+        Math.cos(this.beaconAngle - this.beaconTarget)
+      );
+
+      if (Math.abs(angleDifference) < 0.28) {
+        this.beamAlignProgress = Math.min(100, this.beamAlignProgress + dt * 18);
+      } else {
+        this.beamAlignProgress = Math.max(0, this.beamAlignProgress - dt * 8);
+      }
+
+      if (this.beamAlignProgress >= 100) {
+        this.operational = true;
+        this.state = GameState.WIN;
+      }
     }
   }
 
@@ -300,14 +314,19 @@ class LighthouseGame {
         const isInteracting = keys.has("KeyE");
 
         if (!component.repaired && isInteracting) {
-          const prerequisiteMet =
-            key === "generator" ||
+          const prerequisites =
+            (key === "generator") ||
             (key === "mechanism" && this.components.generator.repaired) ||
             (key === "panel" &&
               this.components.generator.repaired &&
               this.components.mechanism.repaired);
 
-          if (prerequisiteMet) {
+          const materialReady =
+            this.inventory.copper >= this.materialRequirements.copper &&
+            this.inventory.gear >= this.materialRequirements.gear &&
+            this.inventory.fuse >= this.materialRequirements.fuse;
+
+          if (prerequisites && materialReady) {
             component.progress = Math.min(100, component.progress + dt * 28);
             if (component.progress >= 100) {
               component.repaired = true;
@@ -324,7 +343,7 @@ class LighthouseGame {
   render() {
     this.drawWorld();
 
-    if (this.state === GameState.MENU) this.drawPanel("LIGHTHOUSE KEEPER", "Gather the lost star shards. Bring their light home.", "PRESS ENTER TO BEGIN");
+    if (this.state === GameState.MENU) this.drawPanel("LIGHTHOUSE KEEPER", "Explore the island, gather repair materials, and restore the lighthouse.", "PRESS ENTER TO BEGIN");
     if (this.state === GameState.PAUSED) this.drawPanel("PAUSED", "The sea waits in silence.", "PRESS P OR ESC TO RESUME");
     if (this.state === GameState.WIN) this.drawPanel("THE LIGHT IS RESTORED", `You crossed the island in ${Math.floor(this.elapsed)} seconds.`, "PRESS ENTER TO PLAY AGAIN");
     if (this.state === GameState.LOSE) this.drawPanel("LOST TO THE FOG", "The lighthouse went dark.", "PRESS ENTER TO TRY AGAIN");
@@ -393,8 +412,8 @@ class LighthouseGame {
       ctx.restore();
     }
 
-    for (const shard of this.shards) {
-      if (!shard.collected) this.drawShard(shard);
+    for (const material of this.materials) {
+      if (!material.collected) this.drawMaterial(material);
     }
 
     for (const fog of this.foglings) this.drawFogling(fog);
@@ -554,7 +573,7 @@ class LighthouseGame {
     ctx.lineWidth = 1;
     const offset = (this.elapsed * 150) % 28;
     for (let x = -100; x < WIDTH + 100; x += 28) {
-      for (let y = -40; y < HEIGHT; y += 28) {
+      for (let y = -40, y2 = 0; y < HEIGHT; y += 28, y2 += 14) {
         ctx.beginPath();
         ctx.moveTo(x + offset * 0.18, y + offset);
         ctx.lineTo(x - 5 + offset * 0.18, y + 12 + offset);
@@ -748,20 +767,47 @@ class LighthouseGame {
     }
   }
 
-  drawShard(shard) {
+  drawMaterial(material) {
     ctx.save();
-    ctx.translate(shard.x, shard.y);
-    ctx.rotate(shard.pulse * 0.25);
-    ctx.shadowBlur = 18;
-    ctx.shadowColor = "#fff0a2";
-    ctx.fillStyle = "#ffe77a";
-    ctx.beginPath();
-    ctx.moveTo(0, -14);
-    ctx.lineTo(11, 0);
-    ctx.lineTo(0, 14);
-    ctx.lineTo(-11, 0);
-    ctx.closePath();
-    ctx.fill();
+    ctx.translate(material.x, material.y);
+    ctx.rotate(material.pulse * 0.15);
+
+    const color = material.type === "copper" ? "#c98255" : material.type === "gear" ? "#9fb1b4" : "#82cfac";
+    ctx.shadowBlur = 14;
+    ctx.shadowColor = color;
+    ctx.fillStyle = color;
+
+    if (material.type === "gear") {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const radius = i % 2 === 0 ? 14 : 10;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#26383d";
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (material.type === "fuse") {
+      ctx.fillRect(-5, -14, 10, 28);
+      ctx.fillStyle = "#d7e5a3";
+      ctx.fillRect(-8, -10, 16, 4);
+      ctx.fillRect(-8, 6, 16, 4);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, -15);
+      ctx.lineTo(12, -4);
+      ctx.lineTo(8, 13);
+      ctx.lineTo(-9, 12);
+      ctx.lineTo(-13, -5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
@@ -883,11 +929,25 @@ class LighthouseGame {
     ctx.strokeRect(18.5, 18.5, 255, 66);
 
     ctx.fillStyle = "#dce9e4";
-    ctx.font = "600 13px Trebuchet MS";
-    ctx.fillText("STAR SHARDS", 34, 40);
-    ctx.fillStyle = "#ffe77a";
-    ctx.font = "700 18px Trebuchet MS";
-    ctx.fillText(`${this.collected} / ${this.shards.length}`, 34, 67);
+    ctx.font = "700 12px Trebuchet MS";
+    ctx.fillText("REPAIR MATERIALS", 34, 38);
+
+    const materials = [
+      ["copper", "COPPER", "#c98255"],
+      ["gear", "GEARS", "#9fb1b4"],
+      ["fuse", "FUSES", "#82cfac"]
+    ];
+
+    materials.forEach(([key, label, color], index) => {
+      const x = 34 + index * 78;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, 58, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#dce9e4";
+      ctx.font = "700 10px Trebuchet MS";
+      ctx.fillText(`${label} ${this.inventory[key]}/${this.materialRequirements[key]}`, x + 9, 62);
+    });
 
     ctx.fillStyle = "#dce9e4";
     ctx.font = "600 13px Trebuchet MS";
@@ -942,6 +1002,57 @@ class LighthouseGame {
       ctx.fillText(component.repaired ? "RESTORED" : `${Math.floor(component.progress)}%`, WIDTH - 31, y);
       ctx.textAlign = "left";
     });
+
+    if (this.activeComponent) {
+      const component = this.components[this.activeComponent];
+      let instruction = `HOLD E — REPAIR ${component.name.toUpperCase()}`;
+
+      if (component.repaired) instruction = `${component.name.toUpperCase()} — RESTORED`;
+      else if (this.activeComponent === "mechanism" && !this.components.generator.repaired) {
+        instruction = "REPAIR THE ELECTRICAL GENERATOR FIRST";
+      } else if (this.activeComponent === "panel" && (!this.components.generator.repaired || !this.components.mechanism.repaired)) {
+        instruction = "RESTORE GENERATOR AND ROTATING MECHANISM FIRST";
+      }
+
+      ctx.fillStyle = "rgba(5, 16, 27, 0.92)";
+      ctx.fillRect(WIDTH / 2 - 210, HEIGHT - 66, 420, 48);
+      ctx.strokeStyle = "rgba(255, 224, 143, 0.42)";
+      ctx.strokeRect(WIDTH / 2 - 209.5, HEIGHT - 65.5, 420, 48);
+      ctx.fillStyle = "#ffe0a0";
+      ctx.font = "700 14px Trebuchet MS";
+      ctx.textAlign = "center";
+      ctx.fillText(instruction, WIDTH / 2, HEIGHT - 37);
+      ctx.textAlign = "left";
+    }
+
+    const materialsReady =
+      this.inventory.copper >= this.materialRequirements.copper &&
+      this.inventory.gear >= this.materialRequirements.gear &&
+      this.inventory.fuse >= this.materialRequirements.fuse;
+
+    let objective = "EXPLORE — COLLECT REPAIR MATERIALS";
+    if (!materialsReady) objective = "EXPLORE — COLLECT COPPER, GEARS & FUSES";
+    else if (!this.components.generator.repaired) objective = "REPAIR THE ELECTRICAL GENERATOR";
+    else if (!this.components.mechanism.repaired) objective = "REPAIR THE ROTATING MECHANISM";
+    else if (!this.components.panel.repaired) objective = "REPAIR THE CONTROL PANEL";
+    else objective = "HOLD SPACE — ALIGN THE BEAM";
+
+    ctx.fillStyle = "rgba(5, 16, 27, 0.82)";
+    ctx.fillRect(WIDTH / 2 - 180, 18, 360, 46);
+    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
+    ctx.strokeRect(WIDTH / 2 - 179.5, 18.5, 360, 46);
+    ctx.fillStyle = "#ffe0a0";
+    ctx.font = "700 13px Trebuchet MS";
+    ctx.textAlign = "center";
+    ctx.fillText(objective, WIDTH / 2, 38);
+
+    if (this.components.generator.repaired && this.components.mechanism.repaired && this.components.panel.repaired) {
+      ctx.fillStyle = "rgba(220, 233, 228, 0.18)";
+      ctx.fillRect(WIDTH / 2 - 105, 48, 210, 7);
+      ctx.fillStyle = this.beamAlignProgress > 70 ? "#83cfa1" : "#ffe77a";
+      ctx.fillRect(WIDTH / 2 - 105, 48, 210 * this.beamAlignProgress / 100, 7);
+    }
+    ctx.textAlign = "left";
 
     if (this.activeComponent) {
       const component = this.components[this.activeComponent];
