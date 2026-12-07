@@ -116,22 +116,27 @@ class LighthouseGame {
     this.beaconActive = false;
     this.beamAlignProgress = 0;
     this.operational = false;
-    this.inventory = { copper: 0, gear: 0, fuse: 0 };
-    this.materialRequirements = { copper: 3, gear: 2, fuse: 2 };
+    this.inventory = { metal: 0, electrical: 0, mechanical: 0, energy: 0 };
+    this.materialRequirements = {
+      generator: { metal: 2, electrical: 3, mechanical: 1, energy: 1 },
+      mechanism: { metal: 2, electrical: 1, mechanical: 3, energy: 1 },
+      panel: { metal: 2, electrical: 3, mechanical: 1, energy: 2 }
+    };
     this.materials = [
-      { type: "copper", x: 290, y: 390, radius: 12, collected: false, pulse: 0 },
-      { type: "gear", x: 470, y: 330, radius: 12, collected: false, pulse: 1 },
-      { type: "fuse", x: 680, y: 420, radius: 12, collected: false, pulse: 2 },
-      { type: "copper", x: 205, y: 355, radius: 12, collected: false, pulse: 2.8 },
-      { type: "gear", x: 575, y: 300, radius: 12, collected: false, pulse: 3.5 },
-      { type: "fuse", x: 750, y: 330, radius: 12, collected: false, pulse: 4.2 },
-      { type: "copper", x: 380, y: 450, radius: 12, collected: false, pulse: 5 }
+      { id: "metal-1", type: "metal", x: 290, y: 390, radius: 12, collected: false, pulse: 0 },
+      { id: "electrical-1", type: "electrical", x: 470, y: 330, radius: 12, collected: false, pulse: 1 },
+      { id: "mechanical-1", type: "mechanical", x: 680, y: 420, radius: 12, collected: false, pulse: 2 },
+      { id: "metal-2", type: "metal", x: 205, y: 355, radius: 12, collected: false, pulse: 2.8 },
+      { id: "mechanical-2", type: "mechanical", x: 575, y: 300, radius: 12, collected: false, pulse: 3.5 },
+      { id: "electrical-2", type: "electrical", x: 750, y: 330, radius: 12, collected: false, pulse: 4.2 },
+      { id: "energy-1", type: "energy", x: 380, y: 450, radius: 12, collected: false, pulse: 5 },
+      { id: "energy-2", type: "energy", x: 620, y: 250, radius: 12, collected: false, pulse: 5.7 },
+      { id: "metal-3", type: "metal", x: 830, y: 390, radius: 12, collected: false, pulse: 6.2 },
+      { id: "electrical-3", type: "electrical", x: 260, y: 275, radius: 12, collected: false, pulse: 6.8 }
     ];
-    this.foglings = [
-      { x: 390, y: 430, radius: 18, vx: 48, vy: 0, range: 85, originX: 390 },
-      { x: 580, y: 260, radius: 18, vx: 0, vy: 42, range: 65, originY: 260 },
-      { x: 730, y: 210, radius: 18, vx: -38, vy: 0, range: 70, originX: 730 }
-    ];
+    this.collectionEffects = [];
+    this.inventorySaveKey = "lighthouseKeeper.activeLevel.inventory.v1";
+    this.loadLevelSave();
     this.elapsed = 0;
     this.weatherPresets = {
       mild: { intensity: 0.35, rainSpeed: 220, wind: 12, lightningChance: 0.025, cloudSpeed: 7, flash: 0 },
@@ -180,8 +185,75 @@ class LighthouseGame {
   }
 
   start() {
+    try { sessionStorage.removeItem(this.inventorySaveKey || "lighthouseKeeper.activeLevel.inventory.v1"); } catch (_) {}
     this.reset();
+    this.saveLevelInventory();
     this.state = GameState.PLAYING;
+  }
+
+  saveLevelInventory() {
+    try {
+      sessionStorage.setItem(this.inventorySaveKey, JSON.stringify({
+        inventory: this.inventory,
+        collected: this.materials.filter(item => item.collected).map(item => item.id)
+      }));
+    } catch (_) {}
+  }
+
+  loadLevelSave() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(this.inventorySaveKey));
+      if (!saved) return;
+      for (const key of Object.keys(this.inventory)) {
+        if (Number.isFinite(saved.inventory?.[key])) this.inventory[key] = saved.inventory[key];
+      }
+      const collected = new Set(saved.collected || []);
+      for (const item of this.materials) item.collected = collected.has(item.id);
+    } catch (_) {}
+  }
+
+  playCollectionTone(type) {
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!this.audioContext) this.audioContext = new AudioContextClass();
+      const context = this.audioContext;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const frequencies = { metal: 620, electrical: 880, mechanical: 480, energy: 1040 };
+      oscillator.type = type === "mechanical" ? "square" : "sine";
+      const frequency = frequencies[type] || 700;
+      oscillator.frequency.setValueAtTime(frequency, context.currentTime);
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * 1.25, context.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.0001, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.09, context.currentTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.18);
+    } catch (_) {}
+  }
+
+  collectResource(item) {
+    if (item.collected) return false;
+    item.collected = true;
+    this.inventory[item.type] = (this.inventory[item.type] || 0) + 1;
+    this.collectionEffects.push({ x: item.x, y: item.y, type: item.type, timer: 0.75 });
+    this.playCollectionTone(item.type);
+    this.saveLevelInventory();
+    return true;
+  }
+
+  hasResources(cost) {
+    return Object.entries(cost).every(([type, amount]) => (this.inventory[type] || 0) >= amount);
+  }
+
+  consumeResources(cost) {
+    if (!this.hasResources(cost)) return false;
+    for (const [type, amount] of Object.entries(cost)) this.inventory[type] -= amount;
+    this.saveLevelInventory();
+    return true;
   }
 
   togglePause() {
@@ -327,11 +399,13 @@ class LighthouseGame {
     for (const material of this.materials) {
       material.pulse += dt * 2;
       if (!material.collected && Math.hypot(p.x - material.x, p.y - material.y) < p.radius + material.radius) {
-        material.collected = true;
-        this.inventory[material.type] += 1;
-        p.health = Math.min(100, p.health + 4);
+        this.collectResource(material);
+        p.health = Math.min(p.maxHealth, p.health + 2);
       }
     }
+
+    for (const effect of this.collectionEffects) effect.timer -= dt;
+    this.collectionEffects = this.collectionEffects.filter(effect => effect.timer > 0);
 
     for (const fog of this.foglings) {
       if (fog.originX !== undefined) {
@@ -420,15 +494,20 @@ class LighthouseGame {
               this.components.mechanism.repaired);
 
           const materialReady =
-            this.inventory.copper >= this.materialRequirements.copper &&
-            this.inventory.gear >= this.materialRequirements.gear &&
-            this.inventory.fuse >= this.materialRequirements.fuse;
+            this.inventory.metal >= this.materialRequirements[key].metal &&
+            this.inventory.electrical >= this.materialRequirements[key].electrical &&
+            this.inventory.mechanical >= this.materialRequirements[key].mechanical &&
+            this.inventory.energy >= this.materialRequirements[key].energy;
 
           if (prerequisites && materialReady) {
             component.progress = Math.min(100, component.progress + dt * 28);
             if (component.progress >= 100) {
-              component.repaired = true;
-              component.active = true;
+              if (this.consumeResources(this.materialRequirements[key])) {
+                component.repaired = true;
+                component.active = true;
+              } else {
+                component.progress = 96;
+              }
             }
           }
         }
@@ -640,6 +719,7 @@ class LighthouseGame {
     for (const material of this.materials) {
       if (!material.collected) this.drawMaterial(material);
     }
+    this.drawCollectionEffects();
 
     for (const fog of this.foglings) this.drawFogling(fog);
     this.drawKeeper();
@@ -1239,9 +1319,10 @@ class LighthouseGame {
     ctx.fillText("REPAIR MATERIALS", 34, 38);
 
     const materials = [
-      ["copper", "COPPER", "#c98255"],
-      ["gear", "GEARS", "#9fb1b4"],
-      ["fuse", "FUSES", "#82cfac"]
+      ["metal", "METAL", "#c98255"],
+      ["electrical", "ELECTRICAL", "#9fb1b4"],
+      ["mechanical", "MECHANICAL", "#82cfac"],
+      ["energy", "ENERGY", "#f2b95c"]
     ];
 
     materials.forEach(([key, label, color], index) => {
@@ -1252,7 +1333,7 @@ class LighthouseGame {
       ctx.fill();
       ctx.fillStyle = "#dce9e4";
       ctx.font = "700 10px Trebuchet MS";
-      ctx.fillText(`${label} ${this.inventory[key]}/${this.materialRequirements[key]}`, x + 9, 62);
+      ctx.fillText(`${label} ${this.inventory[key]}`, x + 9, 62);
     });
 
     ctx.fillStyle = "#dce9e4";
@@ -1332,5 +1413,87 @@ class LighthouseGame {
     }
 
     ctx.restore();
+  }
+
+  drawMaterial(material) {
+    const colors = {
+      metal: "#c98255",
+      electrical: "#9fb1b4",
+      mechanical: "#82cfac",
+      energy: "#f2b95c"
+    };
+    const color = colors[material.type] || "#dce9e4";
+
+    ctx.save();
+    ctx.translate(material.x, material.y);
+    ctx.rotate(material.pulse * 0.12);
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = color;
+
+    if (material.type === "energy") {
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(10, -3);
+      ctx.lineTo(5, 14);
+      ctx.lineTo(-9, 10);
+      ctx.lineTo(-11, -5);
+      ctx.closePath();
+      ctx.fill();
+    } else if (material.type === "mechanical") {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const radius = i % 2 === 0 ? 14 : 10;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else if (material.type === "electrical") {
+      ctx.fillRect(-5, -14, 10, 28);
+      ctx.fillStyle = "#d7e5a3";
+      ctx.fillRect(-8, -10, 16, 4);
+      ctx.fillRect(-8, 6, 16, 4);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, -15);
+      ctx.lineTo(12, -4);
+      ctx.lineTo(8, 13);
+      ctx.lineTo(-9, 12);
+      ctx.lineTo(-13, -5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    for (const effect of this.collectionEffects) {
+      if (effect.type !== material.type) continue;
+      const progress = 1 - effect.timer / 0.75;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, effect.timer / 0.75);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(effect.x, effect.y, 12 + progress * 28, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawCollectionEffects() {
+    const colors = { metal: "#c98255", electrical: "#9fb1b4", mechanical: "#82cfac", energy: "#f2b95c" };
+    for (const effect of this.collectionEffects) {
+      const progress = 1 - effect.timer / 0.75;
+      ctx.save();
+      ctx.translate(effect.x, effect.y);
+      ctx.globalAlpha = Math.max(0, effect.timer / 0.75);
+      ctx.fillStyle = colors[effect.type] || "#dce9e4";
+      ctx.font = "700 12px Trebuchet MS";
+      ctx.textAlign = "center";
+      ctx.fillText("+1", 0, -18 - progress * 24);
+      ctx.restore();
+    }
   }
 }
