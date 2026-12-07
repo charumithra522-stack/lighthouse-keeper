@@ -19,10 +19,14 @@ const keys = new Set();
 class Input {
   constructor() {
     window.addEventListener("keydown", (event) => {
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyE"].includes(event.code)) {
         event.preventDefault();
       }
       keys.add(event.code);
+
+      if (event.code === "KeyE" && typeof game !== "undefined") {
+        game.ePressed = true;
+      }
 
       if (event.code === "KeyP" || event.code === "Escape") {
         game.togglePause();
@@ -64,6 +68,37 @@ class LighthouseGame {
       walkPhase: 0
     };
     this.lighthouse = { x: 815, y: 355, radius: 42 };
+    this.components = {
+      generator: {
+        name: "Electrical Generator",
+        x: 725,
+        y: 420,
+        radius: 48,
+        progress: 0,
+        repaired: false,
+        active: false
+      },
+      mechanism: {
+        name: "Rotating Light Mechanism",
+        x: 815,
+        y: 290,
+        radius: 58,
+        progress: 0,
+        repaired: false,
+        active: false
+      },
+      panel: {
+        name: "Power & Control Panel",
+        x: 900,
+        y: 445,
+        radius: 48,
+        progress: 0,
+        repaired: false,
+        active: false
+      }
+    };
+    this.activeComponent = null;
+    this.ePressed = false;
     this.beaconAngle = -Math.PI / 2;
     this.beaconCharge = 100;
     this.beaconActive = false;
@@ -174,9 +209,9 @@ class LighthouseGame {
     p.x = Math.max(25, Math.min(WIDTH - 25, p.x));
     p.y = Math.max(25, Math.min(HEIGHT - 25, p.y));
 
-    this.beaconActive = keys.has("Space") && this.beaconCharge > 0;
-    if (this.beaconActive) this.beaconCharge = Math.max(0, this.beaconCharge - 24 * dt);
-    else this.beaconCharge = Math.min(100, this.beaconCharge + 15 * dt);
+    this.updateComponents(dt);
+
+    this.beaconActive = keys.has("Space") && this.beaconCharge > 0 && this.components.panel.active;
 
     for (const shard of this.shards) {
       shard.pulse += dt * 2;
@@ -228,9 +263,62 @@ class LighthouseGame {
       this.state = GameState.LOSE;
     }
 
-    if (this.collected === this.shards.length && Math.hypot(p.x - this.lighthouse.x, p.y - this.lighthouse.y) < 58) {
-      this.state = GameState.WIN;
+    const lighthouseRestored =
+      this.components.generator.active &&
+      this.components.mechanism.active &&
+      this.components.panel.active;
+
+    if (lighthouseRestored) {
+      ctx.save();
+      ctx.translate(this.lighthouse.x, this.lighthouse.y);
+      const beam = ctx.createLinearGradient(0, 0, 0, -300);
+      beam.addColorStop(0, "rgba(255, 239, 168, 0.44)");
+      beam.addColorStop(1, "rgba(255, 239, 168, 0)");
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(-95, -300);
+      ctx.lineTo(95, -300);
+      ctx.lineTo(18, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
+  }
+
+  updateComponents(dt) {
+    this.activeComponent = null;
+
+    for (const [key, component] of Object.entries(this.components)) {
+      const distance = Math.hypot(
+        this.player.x - component.x,
+        this.player.y - component.y
+      );
+
+      if (distance <= component.radius) {
+        this.activeComponent = key;
+        const isInteracting = keys.has("KeyE");
+
+        if (!component.repaired && isInteracting) {
+          const prerequisiteMet =
+            key === "generator" ||
+            (key === "mechanism" && this.components.generator.repaired) ||
+            (key === "panel" &&
+              this.components.generator.repaired &&
+              this.components.mechanism.repaired);
+
+          if (prerequisiteMet) {
+            component.progress = Math.min(100, component.progress + dt * 28);
+            if (component.progress >= 100) {
+              component.repaired = true;
+              component.active = true;
+            }
+          }
+        }
+      }
+    }
+
+    this.ePressed = false;
   }
 
   render() {
@@ -286,6 +374,7 @@ class LighthouseGame {
     this.drawShore();
     this.drawEnvironmentalDetails();
     this.drawLighthouse();
+    this.drawComponentStations();
 
     if (this.beaconActive) {
       ctx.save();
@@ -544,8 +633,12 @@ class LighthouseGame {
     ctx.fillRect(x - 27, y - 69, 54, 7);
 
     ctx.shadowColor = "rgba(255, 218, 138, 0.9)";
-    ctx.shadowBlur = this.collected === this.shards.length ? 24 : 8;
-    ctx.fillStyle = this.collected === this.shards.length ? "#fff3aa" : "#b9ae78";
+    const lighthouseRestored =
+      this.components.generator.active &&
+      this.components.mechanism.active &&
+      this.components.panel.active;
+    ctx.shadowBlur = lighthouseRestored ? 24 : 8;
+    ctx.fillStyle = lighthouseRestored ? "#fff3aa" : "#b9ae78";
     ctx.fillRect(x - 18, y - 59, 36, 16);
     ctx.shadowBlur = 0;
 
@@ -581,21 +674,76 @@ class LighthouseGame {
     ctx.fillStyle = "#d8cfaf";
     ctx.fillRect(x - 48, y + 70, 96, 8);
     ctx.restore();
+  }
 
-    if (this.collected === this.shards.length) {
+  drawComponentStations() {
+    const stations = [
+      { key: "generator", type: "generator" },
+      { key: "mechanism", type: "mechanism" },
+      { key: "panel", type: "panel" }
+    ];
+
+    for (const station of stations) {
+      const component = this.components[station.key];
+      const nearby = this.activeComponent === station.key;
+
       ctx.save();
-      ctx.translate(x, y - 51);
-      const beam = ctx.createLinearGradient(0, 0, 0, -300);
-      beam.addColorStop(0, "rgba(255, 239, 168, 0.44)");
-      beam.addColorStop(1, "rgba(255, 239, 168, 0)");
-      ctx.fillStyle = beam;
+      ctx.translate(component.x, component.y);
+
+      ctx.strokeStyle = nearby ? "rgba(255, 224, 143, 0.92)" : "rgba(166, 202, 198, 0.38)";
+      ctx.lineWidth = nearby ? 3 : 2;
+      ctx.setLineDash([7, 6]);
       ctx.beginPath();
-      ctx.moveTo(-18, 0);
-      ctx.lineTo(-95, -300);
-      ctx.lineTo(95, -300);
-      ctx.lineTo(18, 0);
-      ctx.closePath();
-      ctx.fill();
+      ctx.arc(0, 0, component.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (station.type === "generator") {
+        ctx.fillStyle = component.repaired ? "#4d8067" : "#51484a";
+        ctx.beginPath();
+        ctx.roundRect(-24, -18, 48, 36, 5);
+        ctx.fill();
+        ctx.fillStyle = component.repaired ? "#76c997" : "#7a6662";
+        ctx.beginPath();
+        ctx.arc(-8, 0, 8, 0, Math.PI * 2);
+        ctx.arc(10, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#1a2c31";
+        ctx.beginPath();
+        ctx.arc(-8, 0, 3, 0, Math.PI * 2);
+        ctx.arc(10, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (station.type === "mechanism") {
+        ctx.fillStyle = component.repaired ? "#d9c66f" : "#596268";
+        ctx.beginPath();
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = component.repaired ? "#fff2a6" : "#26383d";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, this.elapsed * (component.repaired ? 4 : 0), this.elapsed * (component.repaired ? 4 : 0) + 1.6);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = component.repaired ? "#3e735f" : "#4c5156";
+        ctx.fillRect(-22, -20, 44, 40);
+        ctx.fillStyle = component.repaired ? "#86df9c" : "#7a7e7a";
+        ctx.fillRect(-14, -12, 28, 8);
+        for (let i = -10; i <= 10; i += 10) {
+          ctx.fillStyle = component.repaired ? "#b8efc1" : "#b15e54";
+          ctx.beginPath();
+          ctx.arc(i, 8, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (!component.repaired) {
+        ctx.strokeStyle = "#e5b66d";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, component.radius + 12, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * component.progress / 100);
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
   }
@@ -760,6 +908,63 @@ class LighthouseGame {
     ctx.fillRect(WIDTH - 188, 53, 150 * (this.beaconCharge / 100), 10);
     ctx.strokeStyle = "rgba(220, 233, 228, 0.5)";
     ctx.strokeRect(WIDTH - 188.5, 52.5, 151, 11);
+
+    ctx.fillStyle = "rgba(5, 16, 27, 0.82)";
+    ctx.fillRect(WIDTH - 273, HEIGHT - 125, 255, 107);
+    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
+    ctx.strokeRect(WIDTH - 272.5, HEIGHT - 124.5, 255, 107);
+
+    ctx.fillStyle = "#dce9e4";
+    ctx.font = "700 12px Trebuchet MS";
+    ctx.fillText("LIGHTHOUSE SYSTEMS", WIDTH - 257, HEIGHT - 104);
+
+    const componentEntries = [["generator", "GENERATOR"], ["mechanism", "MECHANISM"], ["panel", "CONTROL PANEL"]];
+
+    componentEntries.forEach(([key, label], index) => {
+      const component = this.components[key];
+      const y = HEIGHT - 84 + index * 20;
+      ctx.fillStyle = component.repaired ? "#83cfa1" : "#d27a70";
+      ctx.beginPath();
+      ctx.arc(WIDTH - 257, y - 4, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#dce9e4";
+      ctx.font = "600 11px Trebuchet MS";
+      ctx.fillText(label, WIDTH - 246, y);
+
+      ctx.fillStyle = "rgba(220, 233, 228, 0.18)";
+      ctx.fillRect(WIDTH - 137, y - 10, 100, 7);
+      ctx.fillStyle = component.repaired ? "#83cfa1" : "#e5b66d";
+      ctx.fillRect(WIDTH - 137, y - 10, 100 * component.progress / 100, 7);
+
+      ctx.fillStyle = component.repaired ? "#83cfa1" : "#d27a70";
+      ctx.font = "700 9px Trebuchet MS";
+      ctx.textAlign = "right";
+      ctx.fillText(component.repaired ? "RESTORED" : `${Math.floor(component.progress)}%`, WIDTH - 31, y);
+      ctx.textAlign = "left";
+    });
+
+    if (this.activeComponent) {
+      const component = this.components[this.activeComponent];
+      let instruction = `HOLD E — REPAIR ${component.name.toUpperCase()}`;
+
+      if (component.repaired) instruction = `${component.name.toUpperCase()} — RESTORED`;
+      else if (this.activeComponent === "mechanism" && !this.components.generator.repaired) {
+        instruction = "REPAIR THE ELECTRICAL GENERATOR FIRST";
+      } else if (this.activeComponent === "panel" && (!this.components.generator.repaired || !this.components.mechanism.repaired)) {
+        instruction = "RESTORE GENERATOR AND ROTATING MECHANISM FIRST";
+      }
+
+      ctx.fillStyle = "rgba(5, 16, 27, 0.92)";
+      ctx.fillRect(WIDTH / 2 - 210, HEIGHT - 66, 420, 48);
+      ctx.strokeStyle = "rgba(255, 224, 143, 0.42)";
+      ctx.strokeRect(WIDTH / 2 - 209.5, HEIGHT - 65.5, 420, 48);
+      ctx.fillStyle = "#ffe0a0";
+      ctx.font = "700 14px Trebuchet MS";
+      ctx.textAlign = "center";
+      ctx.fillText(instruction, WIDTH / 2, HEIGHT - 37);
+      ctx.textAlign = "left";
+    }
+
     ctx.restore();
   }
 
