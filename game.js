@@ -140,6 +140,17 @@ class LighthouseGame {
     this.powerInterruptionTimer = 24;
     this.powerInterruptedOnce = false;
     this.stormSpike = { active: false, warning: false, timer: 12, duration: 0 };
+    this.finalStorm = {
+      active: false,
+      targetAngle: 0,
+      alignment: 0,
+      chargeRequired: 100,
+      victoryTimer: 0,
+      surgeTimer: 16,
+      surgeWarning: false,
+      surgeActive: false,
+      surgeDuration: 0
+    };
     this.inventory = { metal: 0, electrical: 0, mechanical: 0, energy: 0 };
     this.materialRequirements = {
       generator: { metal: 2, electrical: 3, mechanical: 1, energy: 1 },
@@ -233,6 +244,7 @@ class LighthouseGame {
     this.configureTutorialLevel();
     this.configureStormLevel();
     this.configureBrokenBeaconLevel();
+    this.configureFinalStormLevel();
   }
 
   configureTutorialLevel() {
@@ -400,6 +412,93 @@ class LighthouseGame {
 
     const objective = document.getElementById("hudObjective");
     if (objective) objective.textContent = "RESTORE GENERATOR — RESTORE PANEL — REPAIR MECHANISM";
+  }
+
+  configureFinalStormLevel() {
+    if (this.levelNumber !== 4) return;
+
+    this.levelDuration = 420;
+    this.setWeather("severe");
+    this.weather.intensity = 1;
+    this.weather.rainSpeed = 610;
+    this.weather.wind = 82;
+    this.weather.cloudSpeed = 34;
+    this.weather.lightningChance = 0.18;
+
+    for (const component of Object.values(this.components)) {
+      component.progress = 0;
+      component.repaired = false;
+      component.active = false;
+    }
+
+    this.finalStorm = {
+      active: true,
+      targetAngle: 0,
+      alignment: 0,
+      chargeRequired: 100,
+      victoryTimer: 0,
+      surgeTimer: 14,
+      surgeWarning: false,
+      surgeActive: false,
+      surgeDuration: 0
+    };
+    this.powerState = "offline";
+    this.powerInterruptedOnce = false;
+    this.powerInterruptionTimer = 28;
+
+    this.hazards.debris.active = true;
+    this.hazards.debris.pieces = [
+      { x: 180, y: 340, vx: 210, vy: 28, radius: 11, originY: 340, rotation: 0 },
+      { x: 390, y: 260, vx: -195, vy: 32, radius: 12, originY: 260, rotation: 1 },
+      { x: 575, y: 420, vx: 230, vy: 22, radius: 11, originY: 420, rotation: 2 },
+      { x: 700, y: 300, vx: -210, vy: 34, radius: 13, originY: 300, rotation: 3 },
+      { x: 850, y: 400, vx: 185, vy: 26, radius: 10, originY: 400, rotation: 4 },
+      { x: 300, y: 220, vx: 200, vy: 20, radius: 9, originY: 220, rotation: 5 }
+    ];
+
+    this.hazards.ocean.active = true;
+    this.hazards.ocean.phase = "warning";
+    this.hazards.ocean.phaseTimer = 1.6;
+    this.hazards.ocean.warningDuration = 1.8;
+    this.hazards.ocean.dangerDuration = 1.05;
+    this.hazards.ocean.edgeWidth = 96;
+
+    this.hazards.wind.active = true;
+    this.hazards.wind.zones = [
+      { x: 260, y: 350, width: 200, height: 110, force: 240 },
+      { x: 520, y: 310, width: 180, height: 110, force: 225 },
+      { x: 670, y: 420, width: 210, height: 115, force: 250 },
+      { x: 820, y: 330, width: 170, height: 100, force: 235 }
+    ];
+
+    this.hazards.lightning.active = true;
+    this.hazards.lightning.phase = "warning";
+    this.hazards.lightning.phaseTimer = 1.7;
+    this.hazards.lightning.radius = 54;
+    this.hazards.lightning.points = [[280, 410], [440, 280], [610, 390], [760, 280], [850, 420], [520, 350], [340, 300]];
+    this.hazards.lightning.pointIndex = 0;
+    [this.hazards.lightning.x, this.hazards.lightning.y] = this.hazards.lightning.points[0];
+
+    this.inventory = { metal: 0, electrical: 0, mechanical: 0, energy: 0 };
+    this.materialRequirements = {
+      generator: { metal: 2, electrical: 3, mechanical: 1, energy: 1 },
+      mechanism: { metal: 2, electrical: 1, mechanical: 3, energy: 1 },
+      panel: { metal: 2, electrical: 3, mechanical: 1, energy: 2 }
+    };
+
+    // 21 recoverable parts: enough for exact costs, but not an overwhelming pool.
+    const finalMaterials = [
+      ["metal", 230, 390], ["metal", 390, 355], ["metal", 560, 410], ["metal", 820, 390], ["metal", 710, 260],
+      ["electrical", 300, 300], ["electrical", 455, 280], ["electrical", 620, 330], ["electrical", 860, 330], ["electrical", 690, 430], ["electrical", 210, 300], ["electrical", 530, 220],
+      ["mechanical", 180, 430], ["mechanical", 350, 430], ["mechanical", 540, 380], ["mechanical", 740, 300], ["mechanical", 810, 440],
+      ["energy", 430, 440], ["energy", 590, 260], ["energy", 760, 430], ["energy", 290, 250]
+    ];
+    this.materials = finalMaterials.map(([type, x, y], index) => ({
+      id: `final-${type}-${index}`, type, x, y, radius: 12, collected: false, pulse: index * 0.31
+    }));
+
+    const objective = document.getElementById("hudObjective");
+    if (objective) objective.textContent = "STAGE 1 — RESTORE THE GENERATOR";
   }
 
   saveLevelInventory() {
@@ -606,24 +705,10 @@ class LighthouseGame {
     this.updateComponents(dt);
     this.updateBrokenBeaconSystems(dt);
 
+    if (this.levelNumber === 4) this.updateFinalStormSystems(dt);
+
     const level3PowerReady = this.levelNumber !== 3 || this.powerInterruptedOnce;
-
-    this.beaconActive =
-      keys.has("Space") &&
-      this.beaconCharge > 0 &&
-      this.components.generator.repaired &&
-      this.components.mechanism.repaired &&
-      this.components.panel.repaired &&
-      level3PowerReady;
-
-    if (
-      this.components.generator.repaired &&
-      this.components.mechanism.repaired &&
-      this.components.panel.repaired
-    ) {
-      if (keys.has("Space")) this.beaconCharge = Math.min(100, this.beaconCharge + dt * 38);
-      else this.beaconCharge = Math.max(0, this.beaconCharge - dt * 18);
-    }
+    const finalPowerReady = this.levelNumber !== 4 || this.finalStorm.powerReady;
 
     this.beaconActive =
       keys.has("Space") &&
@@ -631,13 +716,14 @@ class LighthouseGame {
       this.components.generator.repaired &&
       this.components.mechanism.repaired &&
       this.components.panel.repaired &&
-      (this.levelNumber !== 3 || this.powerInterruptedOnce);
+      level3PowerReady &&
+      finalPowerReady;
 
     for (const material of this.materials) {
       material.pulse += dt * 2;
       if (!material.collected && Math.hypot(p.x - material.x, p.y - material.y) < p.radius + material.radius) {
         this.collectResource(material);
-        if (this.tutorial.active) this.tutorial.collected = true;
+        if this.tutorial.active) this.tutorial.collected = true;
         p.health = Math.min(p.maxHealth, p.health + 2);
       }
     }
@@ -692,13 +778,17 @@ class LighthouseGame {
       this.components.panel.repaired;
 
     if (lighthouseRepaired && this.beaconActive) {
-      this.beamAlignProgress = Math.min(100, this.beamAlignProgress + dt * 18);
+      if (this.levelNumber === 4) {
+        // Level 4 victory is controlled by updateFinalStormSystems alignment.
+      } else {
+        this.beamAlignProgress = Math.min(100, this.beamAlignProgress + dt * 18);
 
-      if (this.beamAlignProgress >= 100) {
-        this.operational = true;
-        this.score += Math.round(1500 + this.player.health * 5 + (this.levelDuration - this.elapsed) * 2);
-        this.tutorial.activated = true;
-        this.state = GameState.WIN;
+        if (this.beamAlignProgress >= 100) {
+          this.operational = true;
+          this.score += Math.round(1500 + this.player.health * 5 + (this.levelDuration - this.elapsed) * 2);
+          this.tutorial.activated = true;
+          this.state = GameState.WIN;
+        }
       }
     } else if (this.beamAlignProgress > 0 && !lighthouseRepaired) {
       this.beamAlignProgress = Math.max(0, this.beamAlignProgress - dt * 8);
@@ -832,7 +922,7 @@ class LighthouseGame {
         if (!component.repaired && isInteracting) {
           if (this.tutorial.active) this.tutorial.interacted = true;
           const prerequisites =
-            this.levelNumber === 3
+            this.levelNumber === 3 || this.levelNumber === 4
             ? ((key === "generator") ||
               (key === "panel" && this.components.generator.repaired) ||
               (key === "mechanism" && this.components.generator.repaired && this.components.panel.repaired))
@@ -1450,9 +1540,10 @@ class LighthouseGame {
     ctx.fillRect(x - 18, y - 59, 36, 16);
     ctx.shadowBlur = 0;
 
+   
     ctx.strokeStyle = "#20383b";
     ctx.lineWidth = 3;
-    ctx.strokeRect(x - 18, y - 59, 36, 16);
+    ctx.strokeRect(x - 18, y - 59,  36, 16);
     ctx.beginPath();
     ctx.moveTo(x, y - 59);
     ctx.lineTo(x, y - 43);
@@ -1578,7 +1669,7 @@ class LighthouseGame {
       ctx.fill();
       ctx.stroke();
       ctx.restore();
-       }
+           }
 
     // Wind zone warnings
     for (const zone of h.wind.zones) {
@@ -2021,44 +2112,89 @@ class LighthouseGame {
     }
   }
 
-  drawBrokenBeaconWarnings() {
-    if (this.levelNumber !== 3) return;
+  updateFinalStormSystems(dt) {
+    if (!this.finalStorm.active) return;
 
-    ctx.save();
-    let title = "";
-    let detail = "";
+    const fs = this.finalStorm;
+    const allRepaired = this.components.generator.repaired && this.components.panel.repaired && this.components.mechanism.repaired;
 
-    if (this.stormSpike.warning) {
-      title = "STORM SURGE WARNING";
-      detail = `SEVERE WIND IN ${Math.max(0, Math.ceil(this.stormSpike.timer))}s`;
-    } else if (this.stormSpike.active) {
-      title = "SEVERE STORM SURGE";
-      detail = `WIND + WAVES ACTIVE — ${Math.max(0, Math.ceil(this.stormSpike.duration))}s`;
-    } else if (this.powerState === "warning") {
-      title = "POWER INTERRUPTION WARNING";
-      detail = "BEACON WILL GO DARK — PREPARE";
-    } else if (this.powerState === "interrupted") {
-      title = "TEMPORARY POWER INTERRUPTION";
-      detail = "AUTOMATIC RESET IN PROGRESS";
+    if (allRepaired) {
+      fs.powerReady = true;
+      this.powerState = "online";
+      fs.targetAngle = 0;
+
+      if (this.beaconActive) {
+        const angleDifference = Math.atan2(Math.sin(this.beaconAngle - fs.targetAngle), Math.cos(this.beaconAngle - fs.targetAngle));
+        if (Math.abs(angleDifference) < 0.22) {
+          fs.alignment = Math.min(100, fs.alignment + dt * 24);
+        } else {
+          fs.alignment = Math.max(0, fs.alignment - dt * 10);
+        }
+      } else {
+        fs.alignment = Math.max(0, fs.alignment - dt * 4);
+      }
+
+      const objective = document.getElementById("hudObjective");
+      if (objective) objective.textContent = `ALIGN THE BEACON EAST — ${Math.round(fs.alignment)}%`;
+    } else {
+      fs.powerReady = false;
+      fs.alignment = 0;
+      if (!this.components.generator.repaired) this.powerState = "offline";
+      else if (!this.components.panel.repaired) this.powerState = "restoring";
+      else if (!this.components.mechanism.repaired) this.powerState = "restoring";
+
+      const objective = document.getElementById("hudObjective");
+      if (objective) {
+        if (!this.components.generator.repaired) objective.textContent = "STAGE 1 — RESTORE THE ELECTRICAL GENERATOR";
+        else if (!this.components.panel.repaired) objective.textContent = "STAGE 2 — RESTORE THE POWER CONTROL PANEL";
+        else objective.textContent = "STAGE 3 — REPAIR THE ROTATING MECHANISM";
+      }
     }
 
-    if (title) {
-      ctx.fillStyle = "rgba(8, 18, 31, 0.92)";
-      ctx.strokeStyle = this.powerState === "interrupted" ? "#e88878" : "#f2c76f";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(WIDTH / 2 - 180, 18, 360, 52, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#ffdda0";
-      ctx.font = "800 13px Trebuchet MS";
-      ctx.fillText(title, WIDTH / 2, 40);
-      ctx.fillStyle = "#e4efec";
-      ctx.font = "700 10px Trebuchet MS";
-      ctx.fillText(detail, WIDTH / 2, 58);
+    if (fs.surgeWarning) {
+      fs.surgeTimer -= dt;
+      if (fs.surgeTimer <= 0) {
+        fs.surgeWarning = false;
+        fs.surgeActive = true;
+        fs.surgeDuration = 5.5;
+        fs.surgeTimer = 5.5;
+        this.weather.intensity = 1;
+        this.weather.rainSpeed = 680;
+        this.weather.wind = 96;
+        this.hazards.ocean.dangerDuration = 1.35;
+      }
+    } else if (fs.surgeActive) {
+      fs.surgeDuration -= dt;
+      if (fs.surgeDuration <= 0) {
+        fs.surgeActive = false;
+        fs.surgeTimer = 18;
+        this.weather.intensity = 1;
+        this.weather.rainSpeed = 610;
+        this.weather.wind = 82;
+        this.hazards.ocean.dangerDuration = 1.05;
+      }
+    } else {
+      fs.surgeTimer -= dt;
+      if (fs.surgeTimer <= 0) {
+        fs.surgeWarning = true;
+        fs.surgeTimer = 4;
+      }
     }
-    ctx.restore();
+
+    if (fs.alignment >= 100) {
+      fs.victoryTimer += dt;
+      if (fs.victoryTimer >= 1.1) {
+        this.operational = true;
+        this.beaconActive = true;
+        this.beaconAngle = fs.targetAngle;
+        this.beaconCharge = 100;
+        this.score += Math.round(3000 + this.player.health * 12 + (this.levelDuration - this.elapsed) * 4);
+        this.state = GameState.WIN;
+        try { localStorage.setItem("lighthouseKeeper.campaignCompleted.v1", "true"); } catch (_) {}
+      }
+    } else {
+      fs.victoryTimer = 0;
+    }
   }
 }
 

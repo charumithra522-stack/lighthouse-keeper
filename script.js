@@ -10,7 +10,7 @@
     { id: 4, name: "The Final Storm", difficulty: "Expert", difficultyBars: 4, weather: "severe", duration: 420, description: "The last storm demands perfect timing and resolve." }
   ];
 
-  const defaultProgress = () => ({ unlockedLevel: 1, completed: {}, scores: {} });
+  const defaultProgress = () => ({ unlockedLevel: 1, completed: {}, scores: {}, campaignCompleted: false });
 
   function loadProgress() {
     try {
@@ -19,7 +19,8 @@
       return {
         unlockedLevel: Math.max(1, Math.min(4, saved.unlockedLevel)),
         completed: saved.completed && typeof saved.completed === "object" ? saved.completed : {},
-        scores: saved.scores && typeof saved.scores === "object" ? saved.scores : {}
+        scores: saved.scores && typeof saved.scores === "object" ? saved.scores : {},
+        campaignCompleted: saved.campaignCompleted === true
       };
     } catch (_) {
       return defaultProgress();
@@ -53,6 +54,10 @@
 
     if (levelId < LEVELS.length) {
       progress.unlockedLevel = Math.max(progress.unlockedLevel, levelId + 1);
+    } else {
+      progress.campaignCompleted = true;
+      progress.unlockedLevel = 4;
+      try { localStorage.setItem("lighthouseKeeper.campaignCompleted.v1", "true"); } catch (_) {}
     }
 
     game.__progressRecorded = true;
@@ -77,6 +82,10 @@
 
     if (typeof game.configureBrokenBeaconLevel === "function" && level.id === 3) {
       game.configureBrokenBeaconLevel();
+    }
+
+    if (typeof game.configureFinalStormLevel === "function" && level.id === 4) {
+      game.configureFinalStormLevel();
     }
 
     const difficultyScale = level.id;
