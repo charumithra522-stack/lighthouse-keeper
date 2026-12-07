@@ -9,6 +9,66 @@
 </head>
 <body>
   <main class="game-shell" aria-label="Lighthouse Keeper game">
+    <section class="game-hud" aria-label="Gameplay HUD">
+      <div class="hud-primary">
+        <div class="hud-card health-card">
+          <span class="hud-label">HEALTH</span>
+          <div class="health-row">
+            <strong id="hudHealth">100</strong><span>/100</span>
+          </div>
+          <div class="hud-progress" id="hudHealthProgress" role="progressbar" aria-label="Player health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span id="hudHealthBar"></span></div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">LEVEL</span>
+          <strong id="hudLevel">01</strong>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">SCORE</span>
+          <strong id="hudScore">0000</strong>
+        </div>
+
+        <div class="hud-card timer-card">
+          <span class="hud-label">TIME</span>
+          <strong id="hudTimer">10:00</strong>
+        </div>
+
+        <div class="hud-actions">
+          <button id="pauseButton" type="button" aria-label="Pause game" title="Pause or resume (P)">Ⅱ <span>Pause</span></button>
+          <button id="restartButton" type="button" aria-label="Restart level" title="Restart level (R)">↻ <span>Restart</span></button>
+          <button id="soundButton" type="button" aria-label="Mute sound" aria-pressed="true" title="Toggle sound">🔊 <span>Sound</span></button>
+        </div>
+      </div>
+
+      <div class="hud-secondary">
+        <div class="objective-card">
+          <span class="hud-label">CURRENT OBJECTIVE</span>
+          <strong id="hudObjective">COLLECT REPAIR RESOURCES</strong>
+        </div>
+
+        <div class="resource-strip" aria-label="Collected resources">
+          <span><i class="resource-dot metal"></i>Metal <b id="hudMetal">0</b></span>
+          <span><i class="resource-dot electrical"></i>Electrical <b id="hudElectrical">0</b></span>
+          <span><i class="resource-dot mechanical"></i>Mechanical <b id="hudMechanical">0</b></span>
+          <span><i class="resource-dot energy"></i>Energy <b id="hudEnergy">0</b></span>
+        </div>
+
+        <div class="repair-card">
+          <span class="hud-label">REPAIR</span>
+          <div class="repair-line">
+            <strong id="hudRepairStatus">0% COMPLETE</strong>
+            <div class="hud-progress" id="hudRepairProgress" role="progressbar" aria-label="Lighthouse repair progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="hudRepairBar"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-row">
+        <span id="hudLighthouseStatus" class="status-indicator">LIGHTHOUSE OFFLINE</span>
+        <span class="controls-help">WASD / ARROWS Move&nbsp;&nbsp; E Repair&nbsp;&nbsp; SPACE Beacon&nbsp;&nbsp; P Pause</span>
+      </div>
+    </section>
+
     <canvas id="gameCanvas" width="960" height="500">
       Your browser does not support HTML5 Canvas.
     </canvas>

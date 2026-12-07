@@ -60,6 +60,12 @@ class LighthouseGame {
   }
 
   reset() {
+    this.elapsed = 0;
+    this.levelNumber = 1;
+    this.levelDuration = 600;
+    this.score = 0;
+    this.soundEnabled = this.soundEnabled ?? true;
+
     this.player = {
       x: 150,
       y: 415,
@@ -147,6 +153,12 @@ class LighthouseGame {
     this.nextLightning = 2.5;
     this.lightningFlash = 0;
     this.thunderPulse = 0;
+
+    this.foglings = [
+      { x: 360, y: 380, radius: 13, vx: 25, originX: 360, range: 65 },
+      { x: 660, y: 300, radius: 14, vx: -20, originX: 660, range: 55 },
+      { x: 780, y: 430, radius: 12, vx: 18, originX: 780, range: 45 }
+    ];
 
     this.hazards = {
       debris: {
@@ -1496,4 +1508,46 @@ class LighthouseGame {
       ctx.restore();
     }
   }
+
+  drawFogling(fog) {
+    ctx.save();
+    ctx.translate(fog.x, fog.y);
+    ctx.globalAlpha = 0.82;
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, fog.radius * 1.8);
+    glow.addColorStop(0, "rgba(214, 235, 232, 0.95)");
+    glow.addColorStop(0.55, "rgba(155, 194, 194, 0.58)");
+    glow.addColorStop(1, "rgba(155, 194, 194, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, fog.radius * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }
+
+const game = new LighthouseGame();
+new Input();
+
+window.addEventListener("DOMContentLoaded", () => {
+  const pauseButton = document.getElementById("pauseButton");
+  const restartButton = document.getElementById("restartButton");
+  const soundButton = document.getElementById("soundButton");
+  if (pauseButton) pauseButton.addEventListener("click", () => game.togglePause());
+  if (restartButton) restartButton.addEventListener("click", () => game.start());
+  if (soundButton) soundButton.addEventListener("click", () => {
+    game.soundEnabled = !game.soundEnabled;
+    soundButton.setAttribute("aria-pressed", String(game.soundEnabled));
+  });
+});
+
+function gameLoop(timestamp) {
+  const dt = Math.min((timestamp - game.lastTime) / 1000 || 0, 0.033);
+  game.lastTime = timestamp;
+  game.update(dt);
+  if (typeof game.updateHud === "function") game.updateHud();
+  if (game.elapsed >= game.levelDuration && game.state === GameState.PLAYING) game.state = GameState.LOSE;
+  game.render();
+  requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
