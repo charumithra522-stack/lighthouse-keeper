@@ -178,44 +178,45 @@ class LighthouseGame {
 
   drawWorld() {
     const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    sky.addColorStop(0, "#071629");
-    sky.addColorStop(0.58, "#123a52");
-    sky.addColorStop(1, "#06111d");
+    sky.addColorStop(0, "#09182c");
+    sky.addColorStop(0.52, "#1b4058");
+    sky.addColorStop(0.82, "#4a6671");
+    sky.addColorStop(1, "#071722");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    ctx.fillStyle = "rgba(180, 220, 230, 0.12)";
-    ctx.beginPath();
-    ctx.arc(790, 95, 45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#d6e9df";
-    ctx.beginPath();
-    ctx.arc(790, 95, 34, 0, Math.PI * 2);
-    ctx.fill();
+    this.drawStormGlow();
+    this.drawClouds();
+    this.drawMoon();
+    this.drawDistantIslands();
+    this.drawOcean();
 
-    ctx.fillStyle = "#08253a";
+    ctx.fillStyle = "#153c38";
     ctx.beginPath();
-    ctx.moveTo(0, 330);
-    ctx.bezierCurveTo(140, 290, 270, 355, 420, 320);
-    ctx.bezierCurveTo(600, 275, 770, 330, 960, 280);
+    ctx.moveTo(0, 350);
+    ctx.bezierCurveTo(125, 290, 265, 350, 410, 313);
+    ctx.bezierCurveTo(590, 270, 770, 333, 960, 286);
     ctx.lineTo(960, HEIGHT);
     ctx.lineTo(0, HEIGHT);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#1b4d46";
+    ctx.fillStyle = "#47705a";
     ctx.beginPath();
     ctx.ellipse(520, 390, 470, 145, -0.02, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = "rgba(129, 177, 169, 0.22)";
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 7; i++) {
-      ctx.beginPath();
-      ctx.ellipse(520, 390, 470 - i * 14, 145 - i * 12, -0.02, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    const moss = ctx.createLinearGradient(50, 260, 920, 500);
+    moss.addColorStop(0, "#365a48");
+    moss.addColorStop(0.5, "#668168");
+    moss.addColorStop(1, "#37584a");
+    ctx.fillStyle = moss;
+    ctx.beginPath();
+    ctx.ellipse(520, 405, 430, 115, -0.02, 0, Math.PI * 2);
+    ctx.fill();
 
+    this.drawShore();
+    this.drawEnvironmentalDetails();
     this.drawLighthouse();
 
     if (this.beaconActive) {
@@ -241,45 +242,294 @@ class LighthouseGame {
 
     for (const fog of this.foglings) this.drawFogling(fog);
     this.drawKeeper();
+    this.drawRain();
+  }
+
+  drawStormGlow() {
+    const glow = ctx.createRadialGradient(560, 170, 20, 560, 170, 260);
+    glow.addColorStop(0, "rgba(157, 194, 198, 0.16)");
+    glow.addColorStop(1, "rgba(157, 194, 198, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(300, 0, 520, 340);
+  }
+
+  drawClouds() {
+    const drift = (this.elapsed * 5) % 110;
+    ctx.fillStyle = "rgba(25, 47, 67, 0.84)";
+    const clouds = [[-90 + drift, 85, 120], [135 + drift * 0.35, 55, 150], [420 - drift * 0.25, 92, 135], [720 - drift * 0.18, 48, 170]];
+    for (const [x, y, size] of clouds) {
+      ctx.beginPath();
+      ctx.arc(x, y, size * 0.28, Math.PI, 0);
+      ctx.arc(x + size * 0.32, y - size * 0.11, size * 0.38, Math.PI, 0);
+      ctx.arc(x + size * 0.68, y, size * 0.32, Math.PI, 0);
+      ctx.lineTo(x + size * 0.68, y + size * 0.18);
+      ctx.lineTo(x, y + size * 0.18);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "rgba(8, 23, 38, 0.34)";
+    ctx.fillRect(0, 125, WIDTH, 4);
+  }
+
+  drawMoon() {
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = "#d8e7df";
+    ctx.shadowColor = "#afcfd1";
+    ctx.shadowBlur = 26;
+    ctx.beginPath();
+    ctx.arc(795, 96, 31, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#b1c7c5";
+    ctx.beginPath();
+    ctx.arc(805, 88, 7, 0, Math.PI * 2);
+    ctx.arc(782, 104, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawDistantIslands() {
+    ctx.fillStyle = "#0d2a3c";
+    ctx.beginPath();
+    ctx.moveTo(20, 290);
+    ctx.quadraticCurveTo(85, 228, 150, 290);
+    ctx.quadraticCurveTo(205, 268, 260, 305);
+    ctx.lineTo(260, 350);
+    ctx.lineTo(20, 350);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#113044";
+    ctx.beginPath();
+    ctx.moveTo(730, 300);
+    ctx.quadraticCurveTo(790, 248, 850, 300);
+    ctx.quadraticCurveTo(910, 278, 950, 315);
+    ctx.lineTo(950, 350);
+    ctx.lineTo(730, 350);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(7, 20, 31, 0.7)";
+    ctx.fillRect(70, 270, 4, 25);
+    ctx.beginPath();
+    ctx.moveTo(72, 270);
+    ctx.lineTo(93, 282);
+    ctx.lineTo(72, 288);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  drawOcean() {
+    const sea = ctx.createLinearGradient(0, 300, 0, HEIGHT);
+    sea.addColorStop(0, "#164a5c");
+    sea.addColorStop(1, "#071522");
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 320, WIDTH, HEIGHT - 320);
+
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 8; row++) {
+      const y = 338 + row * 21;
+      ctx.strokeStyle = `rgba(154, 198, 202, ${0.3 - row * 0.025})`;
+      ctx.beginPath();
+      for (let x = -20; x < WIDTH + 30; x += 30) {
+        const wave = Math.sin(x * 0.035 + this.elapsed * (1.2 + row * 0.08) + row) * 3;
+        ctx.moveTo(x, y + wave);
+        ctx.quadraticCurveTo(x + 12, y - 4 + wave, x + 24, y + wave);
+      }
+      ctx.stroke();
+    }
+  }
+
+  drawShore() {
+    ctx.strokeStyle = "rgba(188, 216, 207, 0.58)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(520, 405, 450, 128, -0.02, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(91, 177, 178, 0.24)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(520, 405, 456 + i * 15, 134 + i * 12, -0.02, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  drawEnvironmentalDetails() {
+    const rocks = [[95, 365, 22], [205, 330, 16], [275, 455, 19], [635, 455, 24], [885, 390, 18], [745, 295, 14]];
+    for (const [x, y, r] of rocks) {
+      ctx.fillStyle = "#23383a";
+      ctx.beginPath();
+      ctx.moveTo(x - r, y + r * 0.5);
+      ctx.lineTo(x - r * 0.55, y - r * 0.65);
+      ctx.lineTo(x + r * 0.45, y - r);
+      ctx.lineTo(x + r, y + r * 0.2);
+      ctx.lineTo(x + r * 0.25, y + r * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "rgba(174, 190, 169, 0.32)";
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.5, y - r * 0.5);
+      ctx.lineTo(x + r * 0.35, y - r * 0.75);
+      ctx.lineTo(x - r * 0.05, y - r * 0.15);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const grass = [[150, 400], [230, 280], [360, 310], [575, 300], [690, 390], [830, 440]];
+    for (const [x, y] of grass) {
+      ctx.strokeStyle = "#78916a";
+      ctx.lineWidth = 3;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x, y + 8);
+        ctx.quadraticCurveTo(x + i * 5, y - 8, x + i * 7, y - 17);
+        ctx.stroke();
+      }
+    }
+  }
+
+  drawRain() {
+    ctx.save();
+    ctx.strokeStyle = "rgba(174, 210, 215, 0.16)";
+    ctx.lineWidth = 1;
+    const offset = (this.elapsed * 150) % 28;
+    for (let x = -100; x < WIDTH + 100; x += 28) {
+      for (let y = -40; y < HEIGHT; y += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x + offset * 0.18, y + offset);
+        ctx.lineTo(x - 5 + offset * 0.18, y + 12 + offset);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   drawLighthouse() {
     const x = this.lighthouse.x;
     const y = this.lighthouse.y;
 
-    ctx.fillStyle = "#132b33";
+    ctx.save();
+
+    ctx.fillStyle = "#26383a";
     ctx.beginPath();
-    ctx.moveTo(x - 42, y + 70);
-    ctx.lineTo(x - 29, y - 38);
-    ctx.lineTo(x + 29, y - 38);
-    ctx.lineTo(x + 42, y + 70);
+    ctx.moveTo(x - 53, y + 76);
+    ctx.lineTo(x - 43, y + 55);
+    ctx.lineTo(x + 43, y + 55);
+    ctx.lineTo(x + 53, y + 76);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#d7d2bd";
+    ctx.fillStyle = "#13272b";
     ctx.beginPath();
-    ctx.moveTo(x - 30, y + 65);
-    ctx.lineTo(x - 23, y - 8);
-    ctx.lineTo(x + 23, y - 8);
-    ctx.lineTo(x + 30, y + 65);
+    ctx.moveTo(x - 43, y + 72);
+    ctx.lineTo(x - 29, y - 34);
+    ctx.lineTo(x + 29, y - 34);
+    ctx.lineTo(x + 43, y + 72);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#8e4e45";
-    ctx.fillRect(x - 27, y - 62, 54, 30);
-    ctx.fillStyle = "#d8b56a";
-    ctx.fillRect(x - 18, y - 55, 36, 15);
-
-    ctx.fillStyle = "#1c3036";
+    const tower = ctx.createLinearGradient(x - 30, 0, x + 30, 0);
+    tower.addColorStop(0, "#bfc3b3");
+    tower.addColorStop(0.35, "#eee9d1");
+    tower.addColorStop(0.7, "#d8d2ba");
+    tower.addColorStop(1, "#999f96");
+    ctx.fillStyle = tower;
     ctx.beginPath();
-    ctx.moveTo(x - 38, y - 63);
-    ctx.lineTo(x, y - 92);
-    ctx.lineTo(x + 38, y - 63);
+    ctx.moveTo(x - 31, y + 68);
+    ctx.lineTo(x - 22, y - 26);
+    ctx.lineTo(x + 22, y - 26);
+    ctx.lineTo(x + 31, y + 68);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#9d3e3a";
-    ctx.fillRect(x - 7, y - 78, 14, 20);
+    ctx.fillStyle = "#a34f43";
+    ctx.fillRect(x - 24, y + 14, 48, 20);
+    ctx.fillStyle = "#c86a56";
+    ctx.fillRect(x - 23, y + 15, 46, 5);
+
+    ctx.fillStyle = "#172f35";
+    ctx.beginPath();
+    ctx.roundRect(x - 8, y + 41, 16, 27, 8);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 208, 119, 0.18)";
+    ctx.fillRect(x - 4, y + 46, 8, 12);
+
+    ctx.fillStyle = "#5d7976";
+    ctx.beginPath();
+    ctx.arc(x, y - 6, 7, Math.PI, 0);
+    ctx.lineTo(x + 7, y + 8);
+    ctx.lineTo(x - 7, y + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#1a3035";
+    ctx.fillRect(x - 34, y - 38, 68, 9);
+    ctx.fillStyle = "#d2cfbb";
+    ctx.fillRect(x - 31, y - 42, 62, 5);
+
+    ctx.fillStyle = "#21373a";
+    ctx.fillRect(x - 24, y - 66, 48, 28);
+    ctx.fillStyle = "#7a3e38";
+    ctx.fillRect(x - 27, y - 69, 54, 7);
+
+    ctx.shadowColor = "rgba(255, 218, 138, 0.9)";
+    ctx.shadowBlur = this.collected === this.shards.length ? 24 : 8;
+    ctx.fillStyle = this.collected === this.shards.length ? "#fff3aa" : "#b9ae78";
+    ctx.fillRect(x - 18, y - 59, 36, 16);
+    ctx.shadowBlur = 0;
+
+    ctx.strokeStyle = "#20383b";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - 18, y - 59, 36, 16);
+    ctx.beginPath();
+    ctx.moveTo(x, y - 59);
+    ctx.lineTo(x, y - 43);
+    ctx.moveTo(x - 18, y - 51);
+    ctx.lineTo(x + 18, y - 51);
+    ctx.stroke();
+
+    ctx.fillStyle = "#17282d";
+    ctx.beginPath();
+    ctx.moveTo(x - 38, y - 68);
+    ctx.lineTo(x, y - 98);
+    ctx.lineTo(x + 38, y - 68);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#8e4039";
+    ctx.fillRect(x - 7, y - 91, 14, 24);
+
+    ctx.fillStyle = "#c65d4c";
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y - 91);
+    ctx.lineTo(x, y - 112);
+    ctx.lineTo(x + 10, y - 91);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#d8cfaf";
+    ctx.fillRect(x - 48, y + 70, 96, 8);
+    ctx.restore();
+
+    if (this.collected === this.shards.length) {
+      ctx.save();
+      ctx.translate(x, y - 51);
+      const beam = ctx.createLinearGradient(0, 0, 0, -300);
+      beam.addColorStop(0, "rgba(255, 239, 168, 0.44)");
+      beam.addColorStop(1, "rgba(255, 239, 168, 0)");
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(-95, -300);
+      ctx.lineTo(95, -300);
+      ctx.lineTo(18, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   drawShard(shard) {
