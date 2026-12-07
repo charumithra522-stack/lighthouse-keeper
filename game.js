@@ -224,6 +224,7 @@ class LighthouseGame {
     this.saveLevelInventory();
     this.state = GameState.PLAYING;
     this.configureTutorialLevel();
+    this.configureStormLevel();
   }
 
   configureTutorialLevel() {
@@ -264,6 +265,56 @@ class LighthouseGame {
     ];
     for (const [type, x, y] of extraMaterials) {
       this.materials.push({ id: `tutorial-${type}-${x}-${y}`, type, x, y, radius: 12, collected: false, pulse: Math.random() * 6 });
+    }
+  }
+
+  configureStormLevel() {
+    if (this.levelNumber !== 2) return;
+
+    this.levelDuration = 540;
+    this.setWeather("storm");
+    this.weather.intensity = 0.82;
+    this.weather.rainSpeed = 410;
+    this.weather.wind = 42;
+    this.weather.cloudSpeed = 22;
+    this.weather.lightningChance = 0.09;
+
+    this.hazards.debris.active = true;
+    this.hazards.ocean.active = true;
+    this.hazards.wind.active = true;
+    this.hazards.lightning.active = true;
+
+    this.hazards.debris.pieces.forEach((piece, index) => {
+      piece.vx = (piece.vx < 0 ? -1 : 1) * (150 + index * 24);
+      piece.vy = 22 + index * 8;
+    });
+
+    this.hazards.ocean.phase = "warning";
+    this.hazards.ocean.phaseTimer = this.levelNumber === 2 ? 0.75 : 1.0;
+    this.hazards.ocean.edgeWidth = 64;
+
+    this.hazards.wind.zones = [
+      { x: 300, y: 330, width: 170, height: 92, force: 155 },
+      { x: 650, y: 390, width: 150, height: 86, force: 175 },
+      { x: 790, y: 300, width: 125, height: 76, force: 145 }
+    ];
+
+    this.hazards.lightning.phase = "warning";
+    this.hazards.lightning.phaseTimer = 1.8;
+    this.hazards.lightning.radius = 38;
+
+    const objective = document.getElementById("hudObjective");
+    if (objective) objective.textContent = "COLLECT RESOURCES — REPAIR ALL LIGHTHOUSE SYSTEMS";
+
+    const stormMaterials = [
+      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390],
+      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340],
+      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300],
+      ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430]
+    ];
+
+    for (const [type, x, y] of stormMaterials) {
+      this.materials.push({ id: `storm-${type}-${x}-${y}`, type, x, y, radius: 12, collected: false, pulse: Math.random() * 6 });
     }
   }
 
@@ -768,10 +819,10 @@ class LighthouseGame {
       if (hazard.ocean.phaseTimer <= 0) {
         if (hazard.ocean.phase === "warning") {
           hazard.ocean.phase = "danger";
-          hazard.ocean.phaseTimer = 1.0;
+          hazard.ocean.phaseTimer = this.levelNumber === 2 ? 0.75 : 1.0;
         } else {
           hazard.ocean.phase = "warning";
-          hazard.ocean.phaseTimer = 3.0;
+          hazard.ocean.phaseTimer = this.levelNumber === 2 ? 2.2 : 3.0;
           hazard.ocean.side = hazard.ocean.side === "left" ? "right" : "left";
         }
       }
@@ -858,16 +909,15 @@ class LighthouseGame {
     if (this.state === GameState.WIN) {
       const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
       const stars = this.player.health >= 75 && this.elapsed <= this.levelDuration * 0.7 ? 3 : this.player.health >= 40 ? 2 : 1;
+      const levelName = this.levelNumber === 2 ? "Storm Approaches" : this.levelNumber === 1 ? "First Light" : `Mission ${String(this.levelNumber).padStart(2, "0")}`;
       this.drawPanel(
         "THE LIGHT IS RESTORED",
-        `First Light complete  •  ${stars === 3 ? "★★★" : stars === 2 ? "★★☆" : "★☆☆"}  •  ${remaining}s remaining`,
+        `${levelName} complete  •  ${stars === 3 ? "★★★" : stars === 2 ? "★★☆" : "★☆☆"}  •  ${remaining}s remaining`,
         "PRESS ENTER TO PLAY AGAIN"
       );
     }
     if (this.state === GameState.LOSE) this.drawPanel("LOST TO THE FOG", "The lighthouse went dark.", "PRESS ENTER TO TRY AGAIN");
 
-    this.drawHud();
-    this.drawTutorialOverlay();
     this.drawTutorialMarkers();
   }
 
@@ -944,7 +994,6 @@ class LighthouseGame {
     this.drawEnvironmentalDetails();
     this.drawLighthouse();
     this.drawComponentStations();
-    this.drawTutorialMarkers();
 
     if (this.beaconActive) {
       ctx.save();
@@ -977,6 +1026,7 @@ class LighthouseGame {
       ctx.save();
       ctx.translate(this.lighthouse.x, this.lighthouse.y - 52);
       ctx.rotate(this.beaconAngle + Math.sin(this.elapsed * 0.8) * 0.12);
+
       const lighthouseBeam = ctx.createLinearGradient(0, 0, 420, 0);
       lighthouseBeam.addColorStop(0, "rgba(255, 238, 170, 0.82)");
       lighthouseBeam.addColorStop(0.7, "rgba(255, 238, 170, 0.28)");
@@ -990,13 +1040,25 @@ class LighthouseGame {
       ctx.lineTo(420, 70);
       ctx.closePath();
       ctx.fill();
-      ctx.restore();
 
-      ctx.save();
-      ctx.fillStyle = "rgba(255, 241, 176, 0.22)";
-      ctx.beginPath();
-      ctx.arc(this.lighthouse.x, this.lighthouse.y - 52, 42 + Math.sin(this.elapsed * 3) * 3, 0, Math.PI * 2);
-      ctx.fill();
+      if (this.levelNumber === 2) {
+        ctx.strokeStyle = "rgba(166, 225, 232, 0.75)";
+        ctx.lineWidth = 4;
+        for (let ring = 0; ring < 3; ring++) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 58 + ring * 18 + Math.sin(this.elapsed * 3 + ring) * 5, this.elapsed * (1.1 + ring * 0.18), this.elapsed * (1.1 + ring * 0.18) + 1.15);
+          ctx.stroke();
+        }
+        for (let spark = 0; spark < 12; spark++) {
+          const angle = spark * Math.PI / 6 + this.elapsed * 1.8;
+          const radius = 78 + (spark % 3) * 14;
+          ctx.fillStyle = spark % 2 ? "#fff1a3" : "#8ed4dc";
+          ctx.beginPath();
+          ctx.arc(Math.cos(angle) * radius, Math.sin(angle) * radius, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
       ctx.restore();
     }
   }
@@ -1531,7 +1593,7 @@ class LighthouseGame {
     ctx.fillStyle = "#c49b70";
     ctx.beginPath();
     ctx.arc(-14 - walk * 2, 7, 4, 0, Math.PI * 2);
-    ctx.arc(14 + walk * 2, 7, 4, 0, Math.PI * 2);
+    ctx.arc(14 + walk *  2, 7, 4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = "#e0bd93";
@@ -1557,7 +1619,7 @@ class LighthouseGame {
     ctx.fill();
 
     ctx.fillStyle = "#d4a86d";
-    ctx.beginPath();
+       ctx.beginPath();
     ctx.moveTo(-10, -21);
     ctx.quadraticCurveTo(0, -28, 10, -21);
     ctx.lineTo(13, -17);
@@ -1566,63 +1628,11 @@ class LighthouseGame {
     ctx.fill();
 
     ctx.fillStyle = "#263d46";
-    ctx.fillRect(-12, -17, 24, 4);
-
-    ctx.fillStyle = "#17242b";
-    ctx.beginPath();
-    ctx.arc(4, -9, 1.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#f2d27b";
-    ctx.beginPath();
-    ctx.arc(-10, 4, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(-12, -17, 24, 8);
 
     ctx.restore();
-  }
 
-  drawHud() {
     ctx.save();
-    ctx.fillStyle = "rgba(5, 16, 27, 0.72)";
-    ctx.fillRect(18, 18, 255, 66);
-    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
-    ctx.strokeRect(18.5, 18.5, 255, 66);
-
-    ctx.fillStyle = "#dce9e4";
-    ctx.font = "700 12px Trebuchet MS";
-    ctx.fillText("REPAIR MATERIALS", 34, 38);
-
-    const materials = [
-      ["metal", "METAL", "#c98255"],
-      ["electrical", "ELECTRICAL", "#9fb1b4"],
-      ["mechanical", "MECHANICAL", "#82cfac"],
-      ["energy", "ENERGY", "#f2b95c"]
-    ];
-
-    materials.forEach(([key, label, color], index) => {
-      const x = 34 + index * 78;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(x, 58, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#dce9e4";
-      ctx.font = "700 10px Trebuchet MS";
-      ctx.fillText(`${label} ${this.inventory[key]}`, x + 9, 62);
-    });
-
-    ctx.fillStyle = "#dce9e4";
-    ctx.font = "600 13px Trebuchet MS";
-    ctx.fillText("KEEPER", 155, 40);
-    ctx.fillStyle = this.player.health > 40 ? "#89c59c" : this.player.health > 20 ? "#d8b66d" : "#df7167";
-    ctx.fillRect(155, 53, 92 * (this.player.health / this.player.maxHealth), 10);
-    ctx.fillStyle = "#dce9e4";
-       ctx.font = "700 9px Trebuchet MS";
-    ctx.fillText(`${Math.ceil(this.player.health)} / ${this.player.maxHealth}`, 155, 74);
-    if (this.player.invulnerable > 0) {
-      ctx.fillStyle = "#ffe77a";
-      ctx.fillText(`PROTECTED ${this.player.invulnerable.toFixed(1)}s`, 205, 74);
-    }
-
     ctx.fillStyle = "rgba(5, 16, 27, 0.72)";
     ctx.fillRect(WIDTH - 205, 18, 187, 66);
     ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";

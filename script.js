@@ -71,6 +71,10 @@
       game.tutorial.active = false;
     }
 
+    if (typeof game.configureStormLevel === "function" && level.id === 2) {
+      game.configureStormLevel();
+    }
+
     const difficultyScale = level.id;
     game.foglings.forEach((fog, index) => {
       fog.vx = (fog.vx || 20) * (1 + (difficultyScale - 1) * 0.12);
