@@ -137,7 +137,7 @@ class LighthouseGame {
     this.powerStage = 0;
     this.powerResetProgress = 0;
     this.powerInterruptionActive = false;
-    this.powerInterruptionTimer = 24;
+    this.powerInterruptionTimer = 30;
     this.powerInterruptedOnce = false;
     this.stormSpike = { active: false, warning: false, timer: 12, duration: 0 };
     this.finalStorm = {
@@ -253,6 +253,9 @@ class LighthouseGame {
       return;
     }
 
+    this.player.maxHealth = 100;
+    this.player.health = 100;
+
     this.tutorial = {
       active: true,
       step: 0,
@@ -291,7 +294,9 @@ class LighthouseGame {
   configureStormLevel() {
     if (this.levelNumber !== 2) return;
 
-    this.levelDuration = 540;
+    this.player.maxHealth = 100;
+    this.player.health = 100;
+    this.levelDuration = 600;
     this.setWeather("storm");
     this.weather.intensity = 0.82;
     this.weather.rainSpeed = 410;
@@ -327,10 +332,10 @@ class LighthouseGame {
     if (objective) objective.textContent = "COLLECT RESOURCES — REPAIR ALL LIGHTHOUSE SYSTEMS";
 
     const stormMaterials = [
-      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390],
-      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340],
-      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300],
-      ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430]
+      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390], ["metal", 670, 330],
+      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340], ["electrical", 760, 360],
+      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300], ["mechanical", 870, 400],
+      ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430], ["energy", 210, 300]
     ];
 
     for (const [type, x, y] of stormMaterials) {
@@ -341,7 +346,9 @@ class LighthouseGame {
   configureBrokenBeaconLevel() {
     if (this.levelNumber !== 3) return;
 
-    this.levelDuration = 480;
+    this.player.maxHealth = 100;
+    this.player.health = 100;
+    this.levelDuration = 540;
     this.setWeather("storm");
     this.weather.intensity = 1;
     this.weather.rainSpeed = 520;
@@ -353,7 +360,7 @@ class LighthouseGame {
     this.powerStage = 0;
     this.powerResetProgress = 0;
     this.powerInterruptionActive = false;
-    this.powerInterruptionTimer = 24;
+    this.powerInterruptionTimer = 30;
     this.powerInterruptedOnce = false;
     this.stormSpike = { active: false, warning: false, timer: 18, duration: 0 };
 
@@ -400,9 +407,9 @@ class LighthouseGame {
 
     this.materials = this.materials.filter(item => item.collected).map(item => item);
     const level3Materials = [
-      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390],
-      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340], ["electrical", 860, 330],
-      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300], ["mechanical", 780, 440],
+      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390], ["metal", 670, 330], ["metal", 210, 300],
+      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340], ["electrical", 860, 330], ["electrical", 760, 360], ["electrical", 470, 430], ["electrical", 300, 250],
+      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300], ["mechanical", 780, 440], ["mechanical", 510, 340],
       ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430], ["energy", 210, 300]
     ];
     for (let index = 0; index < level3Materials.length; index++) {
@@ -417,7 +424,9 @@ class LighthouseGame {
   configureFinalStormLevel() {
     if (this.levelNumber !== 4) return;
 
-    this.levelDuration = 420;
+    this.player.maxHealth = 100;
+    this.player.health = 100;
+    this.levelDuration = 450;
     this.setWeather("severe");
     this.weather.intensity = 1;
     this.weather.rainSpeed = 610;
@@ -723,7 +732,7 @@ class LighthouseGame {
       material.pulse += dt * 2;
       if (!material.collected && Math.hypot(p.x - material.x, p.y - material.y) < p.radius + material.radius) {
         this.collectResource(material);
-        if this.tutorial.active) this.tutorial.collected = true;
+        if (this.tutorial.active) this.tutorial.collected = true;
         p.health = Math.min(p.maxHealth, p.health + 2);
       }
     }
@@ -937,7 +946,8 @@ class LighthouseGame {
             this.inventory.energy >= this.materialRequirements[key].energy;
 
           if (prerequisites && materialReady) {
-            component.progress = Math.min(100, component.progress + dt * 28);
+            const repairRate = this.levelNumber === 1 ? 34 : this.levelNumber === 2 ? 28 : this.levelNumber === 3 ? 24 : 22;
+            component.progress = Math.min(100, component.progress + dt * repairRate);
             if (component.progress >= 100) {
               if (this.consumeResources(this.materialRequirements[key])) {
                 component.repaired = true;
@@ -1531,6 +1541,8 @@ class LighthouseGame {
     ctx.fillRect(x - 27, y - 69, 54, 7);
 
     ctx.shadowColor = "rgba(255, 218, 138, 0.9)";
+   
+
     const lighthouseRestored =
       this.components.generator.active &&
       this.components.mechanism.active &&
@@ -1540,7 +1552,7 @@ class LighthouseGame {
     ctx.fillRect(x - 18, y - 59, 36, 16);
     ctx.shadowBlur = 0;
 
-   
+
     ctx.strokeStyle = "#20383b";
     ctx.lineWidth = 3;
     ctx.strokeRect(x - 18, y - 59,  36, 16);
@@ -1740,156 +1752,6 @@ class LighthouseGame {
     ctx.restore();
   }
 
-  drawKeeper() {
-    const p = this.player;
-    const walk = p.moving ? Math.sin(p.walkPhase) : Math.sin(p.walkPhase) * 0.12;
-    const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * -2 : Math.sin(this.elapsed * 2.2) * 0.8;
-
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.scale(p.facing, 1);
-
-    if (p.invulnerable > 0 && Math.floor(p.invulnerable * 12) % 2 === 0) {
-      ctx.globalAlpha = 0.45;
-    }
-    if (p.damageFlash > 0) {
-      ctx.shadowColor = "#ff6f61";
-      ctx.shadowBlur = 20;
-    }
-
-    ctx.fillStyle = "rgba(4, 12, 18, 0.28)";
-    ctx.beginPath();
-    ctx.ellipse(0, 25, 18, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.translate(0, bob);
-
-    ctx.fillStyle = "#263d46";
-    ctx.beginPath();
-    ctx.roundRect(-11 + walk * 3, 14, 9, 12, 4);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.roundRect(3 - walk * 3, 14, 9, 12, 4);
-    ctx.fill();
-
-    ctx.fillStyle = "#161f27";
-    ctx.fillRect(-12 + walk * 3, 23, 11, 5);
-    ctx.fillRect(2 - walk * 3, 23, 11, 5);
-
-    ctx.fillStyle = "#b9c6c0";
-    ctx.beginPath();
-    ctx.moveTo(-12, -1);
-    ctx.quadraticCurveTo(-15, 8, -11, 17);
-    ctx.lineTo(11, 17);
-    ctx.quadraticCurveTo(15, 8, 12, -1);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#809b96";
-
-    ctx.fillStyle = "#e0bd93";
-    ctx.beginPath();
-    ctx.arc(0, -10, 9, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#d8bc8a";
-    ctx.beginPath();
-    ctx.moveTo(-11, -15);
-    ctx.quadraticCurveTo(-7, -25, 7, -23);
-    ctx.quadraticCurveTo(12, -20, 11, -14);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#9b6f45";
-    ctx.beginPath();
-    ctx.moveTo(-12, -12);
-    ctx.lineTo(-9, -21);
-    ctx.lineTo(9, -21);
-    ctx.lineTo(12, -12);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#d4a86d";
-       ctx.beginPath();
-    ctx.moveTo(-10, -21);
-    ctx.quadraticCurveTo(0, -28, 10, -21);
-    ctx.lineTo(13, -17);
-    ctx.lineTo(-13, -17);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#263d46";
-    ctx.fillRect(-12, -17, 24, 8);
-
-    ctx.restore();
-
-    ctx.save();
-    ctx.fillStyle = "rgba(5, 16, 27, 0.72)";
-    ctx.fillRect(WIDTH - 205, 18, 187, 66);
-    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
-    ctx.strokeRect(WIDTH - 204.5, 18.5, 187, 66);
-    ctx.fillStyle = "#dce9e4";
-    ctx.font = "600 13px Trebuchet MS";
-    ctx.fillText("BEACON", WIDTH - 188, 40);
-    ctx.fillStyle = "#ffe77a";
-    ctx.fillRect(WIDTH - 188, 53, 150 * (this.beaconCharge / 100), 10);
-    ctx.strokeStyle = "rgba(220, 233, 228, 0.5)";
-    ctx.strokeRect(WIDTH - 188.5, 52.5, 151, 11);
-
-    ctx.fillStyle = "rgba(5, 16, 27, 0.82)";
-    ctx.fillRect(WIDTH - 273, HEIGHT - 125, 255, 107);
-    ctx.strokeStyle = "rgba(202, 226, 223, 0.18)";
-    ctx.strokeRect(WIDTH - 272.5, HEIGHT - 124.5, 255, 107);
-
-    ctx.fillStyle = "#dce9e4";
-    ctx.font = "700 12px Trebuchet MS";
-    ctx.fillText("LIGHTHOUSE SYSTEMS", WIDTH - 257, HEIGHT - 104);
-
-    const componentEntries = [["generator", "GENERATOR"], ["mechanism", "MECHANISM"], ["panel", "CONTROL PANEL"]];
-
-    componentEntries.forEach(([key, label], index) => {
-      const component = this.components[key];
-      const y = HEIGHT - 84 + index * 20;
-      ctx.fillStyle = component.repaired ? "#83cfa1" : "#d27a70";
-      ctx.beginPath();
-      ctx.arc(WIDTH - 257, y - 4, 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#dce9e4";
-      ctx.font = "600  11px Trebuchet MS";
-      ctx.fillText(label, WIDTH - 246, y);
-
-      ctx.fillStyle = "rgba(220, 233, 228, 0.18)";
-      ctx.fillRect(WIDTH - 137, y - 10, 100, 7);
-      ctx.fillStyle = component.repaired ? "#83cfa1" : "#e5b66d";
-      ctx.fillRect(WIDTH - 137, y - 10, 100 * component.progress / 100, 7);
-
-      ctx.fillStyle = component.repaired ? "#83cfa1" : "#d27a70";
-      ctx.font = "700 9px Trebuchet MS";
-      ctx.textAlign = "right";
-      ctx.fillText(component.repaired ? "RESTORED" : `${Math.floor(component.progress)}%`, WIDTH - 31, y);
-      ctx.textAlign = "left";
-    });
-
-    if (this.activeComponent) {
-      const component = this.components[this.activeComponent];
-      let instruction = `HOLD E — REPAIR ${component.name.toUpperCase()}`;
-      ctx.fillStyle = "#dce9e4";
-      ctx.font = "600 10px Trebuchet MS";
-      ctx.fillText(instruction, WIDTH - 257, HEIGHT - 70);
-    }
-
-    ctx.restore();
-
-    ctx.save();
-
-    if (this.player.damageFlash > 0) {
-      ctx.fillStyle = `rgba(235, 80, 70, ${this.player.damageFlash * 0.42})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    }
-
-    ctx.restore();
-  }
-
   updateHud() {
     const setText = (id, value) => {
       const element = document.getElementById(id);
@@ -2032,6 +1894,33 @@ class LighthouseGame {
     ctx.beginPath();
     ctx.arc(0, 0, fog.radius * 1.8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  drawKeeper() {
+    const p = this.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (p.damageFlash > 0) ctx.globalAlpha = 0.45 + Math.sin(this.elapsed * 30) * 0.25;
+
+    ctx.fillStyle = "#2d3d42";
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 10, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#e2b78b";
+    ctx.beginPath();
+    ctx.arc(0, -7, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d9d1bd";
+    ctx.beginPath();
+    ctx.arc(0, -12, 9, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d6a35c";
+    ctx.fillRect(p.facing > 0 ? 5 : -9, -2, 4, 13);
+
     ctx.restore();
   }
 
@@ -2195,6 +2084,25 @@ class LighthouseGame {
     } else {
       fs.victoryTimer = 0;
     }
+  }
+
+  drawBrokenBeaconWarnings() {
+    if (this.levelNumber !== 3 && this.levelNumber !== 4) return;
+
+    ctx.save();
+    ctx.textAlign = "right";
+    ctx.font = "800 10px Trebuchet MS";
+    ctx.fillStyle = this.stormSpike?.warning || this.finalStorm?.surgeWarning
+      ? "rgba(255, 180, 120, 0.95)"
+      : "rgba(205, 225, 220, 0.72)";
+    ctx.fillText(
+      this.levelNumber === 3
+        ? (this.stormSpike?.warning ? "STORM SURGE WARNING" : "BROKEN BEACON")
+        : (this.finalStorm?.surgeWarning ? "FINAL SURGE WARNING" : "FINAL STORM"),
+      WIDTH - 18,
+      32
+    );
+    ctx.restore();
   }
 }
 

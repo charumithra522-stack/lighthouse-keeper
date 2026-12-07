@@ -4,10 +4,10 @@
   const STORAGE_KEY = "lighthouseKeeper.levelProgress.v1";
 
   const LEVELS = [
-    { id: 1, name: "First Light", difficulty: "Easy", difficultyBars: 1, weather: "mild", duration: 600, description: "Calm seas. Restore the beacon and learn the island." },
-    { id: 2, name: "Storm Approaches", difficulty: "Medium", difficultyBars: 2, weather: "storm", duration: 540, description: "Rising winds test every route across the island." },
-    { id: 3, name: "The Broken Beacon", difficulty: "Hard", difficultyBars: 3, weather: "storm", duration: 480, description: "A damaged lighthouse faces hostile fog and debris." },
-    { id: 4, name: "The Final Storm", difficulty: "Expert", difficultyBars: 4, weather: "severe", duration: 420, description: "The last storm demands perfect timing and resolve." }
+    { id: 1, name: "First Light", difficulty: "Easy", difficultyBars: 1, weather: "mild", duration: 900, description: "Calm seas. Restore the beacon and learn the island." },
+    { id: 2, name: "Storm Approaches", difficulty: "Medium", difficultyBars: 2, weather: "storm", duration: 600, description: "Rising winds test every route across the island." },
+    { id: 3, name: "The Broken Beacon", difficulty: "Hard", difficultyBars: 3, weather: "storm", duration: 540, description: "A damaged lighthouse faces hostile fog and debris." },
+    { id: 4, name: "The Final Storm", difficulty: "Expert", difficultyBars: 4, weather: "severe", duration: 450, description: "The last storm demands perfect timing and resolve." }
   ];
 
   const defaultProgress = () => ({ unlockedLevel: 1, completed: {}, scores: {}, campaignCompleted: false });
@@ -93,10 +93,6 @@
       fog.vx = (fog.vx || 20) * (1 + (difficultyScale - 1) * 0.12);
       fog.radius = 12 + index * 0.5 + (difficultyScale - 1);
     });
-
-    for (const piece of game.hazards.debris.pieces) {
-      piece.vx *= 1 + (difficultyScale - 1) * 0.12;
-    }
   }
 
   function startLevel(levelId) {
