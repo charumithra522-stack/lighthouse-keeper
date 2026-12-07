@@ -38,6 +38,7 @@ class Input {
     });
 
     window.addEventListener("keyup", (event) => keys.delete(event.code));
+    window.addEventListener("blur", () => keys.clear());
   }
 }
 
@@ -50,7 +51,18 @@ class LighthouseGame {
   }
 
   reset() {
-    this.player = { x: 150, y: 415, radius: 15, speed: 190, health: 100 };
+    this.player = {
+      x: 150,
+      y: 415,
+      radius: 15,
+      speed: 190,
+      health: 100,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      moving: false,
+      walkPhase: 0
+    };
     this.lighthouse = { x: 815, y: 355, radius: 42 };
     this.beaconAngle = -Math.PI / 2;
     this.beaconCharge = 100;
@@ -79,6 +91,48 @@ class LighthouseGame {
     else if (this.state === GameState.PAUSED) this.state = GameState.PLAYING;
   }
 
+  isOnIsland(x, y, radius = 15) {
+    const islandX = (x - 520) / 440;
+    const islandY = (y - 405) / 125;
+    return islandX * islandX + islandY * islandY <= 1;
+  }
+
+  collidesWithEnvironment(x, y, radius) {
+    const rocks = [[95, 365, 22], [205, 330, 16], [275, 455, 19], [635, 455, 24], [885, 390, 18], [745, 295, 14]];
+
+    for (const [rx, ry, rr] of rocks) {
+      if (Math.hypot(x - rx, y - ry) < radius + rr * 0.72) return true;
+    }
+
+    if (Math.hypot(x - this.lighthouse.x, y - this.lighthouse.y) < radius + 48) return true;
+    return false;
+  }
+
+  movePlayer(player, dx, dy) {
+    const nextX = player.x + dx;
+    if (
+      this.isOnIsland(nextX, player.y, player.radius) &&
+      !this.collidesWithEnvironment(nextX, player.y, player.radius)
+    ) {
+      player.x = nextX;
+    } else {
+      player.vx = 0;
+    }
+
+    const nextY = player.y + dy;
+    if (
+      this.isOnIsland(player.x, nextY, player.radius) &&
+      !this.collidesWithEnvironment(player.x, nextY, player.radius)
+    ) {
+      player.y = nextY;
+    } else {
+      player.vy = 0;
+    }
+
+    player.x = Math.max(player.radius + 18, Math.min(WIDTH - player.radius - 18, player.x));
+    player.y = Math.max(player.radius + 18, Math.min(HEIGHT - player.radius - 18, player.y));
+  }
+
   update(dt) {
     if (this.state !== GameState.PLAYING) return;
 
@@ -96,12 +150,26 @@ class LighthouseGame {
       const length = Math.hypot(dx, dy);
       dx /= length;
       dy /= length;
-      p.x += dx * p.speed * dt;
-      p.y += dy * p.speed * dt;
 
+      const response = 1 - Math.exp(-12 * dt);
+      p.vx += (dx * p.speed - p.vx) * response;
+      p.vy += (dy * p.speed - p.vy) * response;
+      p.moving = true;
+
+      if (Math.abs(dx) > 0.1) p.facing = dx > 0 ? 1 : -1;
       if (Math.abs(dx) > 0.1) this.beaconAngle = dx > 0 ? 0 : Math.PI;
       else this.beaconAngle = dy > 0 ? Math.PI / 2 : -Math.PI / 2;
+
+      p.walkPhase += dt * 10;
+    } else {
+      const response = 1 - Math.exp(-10 * dt);
+      p.vx += (0 - p.vx) * response;
+      p.vy += (0 - p.vy) * response;
+      p.moving = Math.hypot(p.vx, p.vy) > 4;
+      p.walkPhase += dt * 2;
     }
+
+    this.movePlayer(p, p.vx * dt, p.vy * dt);
 
     p.x = Math.max(25, Math.min(WIDTH - 25, p.x));
     p.y = Math.max(25, Math.min(HEIGHT - 25, p.y));
@@ -568,28 +636,94 @@ class LighthouseGame {
 
   drawKeeper() {
     const p = this.player;
+    const walk = p.moving ? Math.sin(p.walkPhase) : Math.sin(p.walkPhase) * 0.12;
+    const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * -2 : Math.sin(this.elapsed * 2.2) * 0.8;
+
     ctx.save();
     ctx.translate(p.x, p.y);
+    ctx.scale(p.facing, 1);
+
+    ctx.fillStyle = "rgba(4, 12, 18, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(0, 25, 18, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(0, bob);
+
+    ctx.fillStyle = "#263d46";
+    ctx.beginPath();
+    ctx.roundRect(-11 + walk * 3, 14, 9, 12, 4);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(3 - walk * 3, 14, 9, 12, 4);
+    ctx.fill();
+
+    ctx.fillStyle = "#161f27";
+    ctx.fillRect(-12 + walk * 3, 23, 11, 5);
+    ctx.fillRect(2 - walk * 3, 23, 11, 5);
+
+    ctx.fillStyle = "#b9c6c0";
+    ctx.beginPath();
+    ctx.moveTo(-12, -1);
+    ctx.quadraticCurveTo(-15, 8, -11, 17);
+    ctx.lineTo(11, 17);
+    ctx.quadraticCurveTo(15, 8, 12, -1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#809b96";
+    ctx.fillRect(-2, 1, 4, 16);
 
     ctx.fillStyle = "#c49b70";
     ctx.beginPath();
-    ctx.arc(0, -8, 8, 0, Math.PI * 2);
+    ctx.arc(-14 - walk * 2, 7, 4, 0, Math.PI * 2);
+    ctx.arc(14 + walk * 2, 7, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#b8c0bd";
-    ctx.fillRect(-11, 0, 22, 20);
-    ctx.fillStyle = "#263d46";
-    ctx.fillRect(-12, 16, 8, 8);
-    ctx.fillRect(4, 16, 8, 8);
-
-    ctx.fillStyle = "#d1a66f";
+    ctx.fillStyle = "#e0bd93";
     ctx.beginPath();
-    ctx.moveTo(-10, -13);
-    ctx.lineTo(10, -13);
-    ctx.lineTo(7, -20);
-    ctx.lineTo(-7, -20);
+    ctx.arc(0, -10, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d8bc8a";
+    ctx.beginPath();
+    ctx.moveTo(-11, -15);
+    ctx.quadraticCurveTo(-7, -25, 7, -23);
+    ctx.quadraticCurveTo(12, -20, 11, -14);
     ctx.closePath();
     ctx.fill();
+
+    ctx.fillStyle = "#9b6f45";
+    ctx.beginPath();
+    ctx.moveTo(-12, -12);
+    ctx.lineTo(-9, -21);
+    ctx.lineTo(9, -21);
+    ctx.lineTo(12, -12);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#d4a86d";
+    ctx.beginPath();
+    ctx.moveTo(-10, -21);
+    ctx.quadraticCurveTo(0, -28, 10, -21);
+    ctx.lineTo(13, -17);
+    ctx.lineTo(-13, -17);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#263d46";
+    ctx.fillRect(-12, -17, 24, 4);
+
+    ctx.fillStyle = "#17242b";
+    ctx.beginPath();
+    ctx.arc(4, -9, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f2d27b";
+    ctx.beginPath();
+    ctx.arc(-10, 4, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
