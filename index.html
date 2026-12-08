@@ -307,6 +307,18 @@
       </footer>
     </section>
 
+    <section id="resetConfirm" class="screen-overlay reset-confirm" aria-label="Confirm progress reset" aria-hidden="true">
+      <div class="menu-panel reset-confirm-panel">
+        <span class="menu-kicker danger">RESET PROGRESS</span>
+        <h1>Erase all mission progress?</h1>
+        <p class="menu-copy">This clears unlocked missions, best scores and star ratings. Sound and display settings are kept. This cannot be undone.</p>
+        <div class="menu-stack menu-stack-row">
+          <button id="resetCancelButton" class="menu-button" type="button">Keep Progress</button>
+          <button id="resetConfirmButton" class="menu-button menu-button-danger" type="button">Reset Everything</button>
+        </div>
+      </div>
+    </section>
+
     <section id="levelIntro" class="level-intro" aria-label="Level introduction" aria-hidden="true">
       <div class="transition-panel intro-panel">
         <span id="introEyebrow" class="transition-eyebrow">MISSION 01</span>
@@ -377,6 +389,7 @@
     <button id="missionsButton" type="button" aria-label="Open level selection" title="Open mission selection">▦ <span>Missions</span></button>
   </main>
   <script src="scoring.js"></script>
+  <script src="save.js"></script>
   <script src="audio.js"></script>
   <script src="game.js"></script>
   <script src="script.js"></script>

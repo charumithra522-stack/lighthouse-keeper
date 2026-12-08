@@ -647,6 +647,19 @@ body {
   color: #bccdcb;
 }
 
+.menu-button-danger {
+  justify-content: center;
+  border-color: rgba(234, 137, 118, 0.5);
+  color: #ffe7e2;
+  background: linear-gradient(180deg, rgba(116, 47, 46, 0.95), rgba(72, 26, 30, 0.98));
+  text-align: center;
+}
+
+.menu-button-danger:hover {
+  border-color: rgba(255, 172, 154, 0.78);
+  background: linear-gradient(180deg, rgba(141, 58, 55, 0.98), rgba(88, 31, 35, 0.99));
+}
+
 .menu-button-icon {
   display: grid;
   place-items: center;
@@ -764,6 +777,14 @@ body {
 
 .menu-stack-row .menu-button { justify-content: center; text-align: center; }
 .menu-stack-row .menu-button:hover { transform: translateY(-2px); }
+
+/* Reset confirmation -------------------------------------------------------- */
+
+.reset-confirm { z-index: 72; }
+.reset-confirm-panel { width: min(460px, 100%); }
+.reset-confirm-panel .menu-copy { margin-bottom: 18px; }
+.reset-confirm-panel .menu-stack-row { margin-top: 4px; }
+.reset-confirm-panel .menu-button { justify-content: center; text-align: center; }
 
 /* Pause menu ---------------------------------------------------------------- */
 

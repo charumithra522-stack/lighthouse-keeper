@@ -1,8 +1,9 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "lighthouseKeeper.levelProgress.v1";
-  const SETTINGS_KEY = "lighthouseKeeper.settings.v1";
+  const LEGACY_STORAGE_KEY = "lighthouseKeeper.levelProgress.v1";
+  const LEGACY_SETTINGS_KEY = "lighthouseKeeper.settings.v1";
+  const Storage = window.LighthouseSave || null;
   const Scoring = window.LighthouseScoring;
 
   const LEVELS = [
@@ -13,27 +14,6 @@
   ];
 
   const defaultProgress = () => ({ unlockedLevel: 1, completed: {}, scores: {}, campaignCompleted: false });
-
-  function loadProgress() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (!saved || !Number.isFinite(saved.unlockedLevel)) return defaultProgress();
-      return {
-        unlockedLevel: Math.max(1, Math.min(4, saved.unlockedLevel)),
-        completed: saved.completed && typeof saved.completed === "object" ? saved.completed : {},
-        scores: saved.scores && typeof saved.scores === "object" ? saved.scores : {},
-        campaignCompleted: saved.campaignCompleted === true
-      };
-    } catch (_) {
-      return defaultProgress();
-    }
-  }
-
-  let progress = loadProgress();
-
-  function saveProgress() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
-  }
 
   const defaultSettings = () => ({
     sound: true,
@@ -50,27 +30,64 @@
     return Math.max(0, Math.min(1, number));
   }
 
-  function loadSettings() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
-      if (!saved || typeof saved !== "object") return defaultSettings();
-      return {
-        sound: saved.sound !== false,
-        reducedMotion: saved.reducedMotion === true,
-        hints: saved.hints !== false,
-        masterVolume: clampVolume(saved.masterVolume, 0.8),
-        musicVolume: clampVolume(saved.musicVolume, 0.5),
-        sfx: saved.sfx !== false
-      };
-    } catch (_) {
-      return defaultSettings();
+  function readLegacy(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
+  }
+
+  function loadProgress() {
+    if (Storage && typeof Storage.loadProgress === "function") return Storage.loadProgress();
+    const saved = readLegacy(LEGACY_STORAGE_KEY);
+    if (!saved || !Number.isFinite(saved.unlockedLevel)) return defaultProgress();
+    return {
+      unlockedLevel: Math.max(1, Math.min(4, Math.round(saved.unlockedLevel))),
+      completed: saved.completed && typeof saved.completed === "object" ? saved.completed : {},
+      scores: saved.scores && typeof saved.scores === "object" ? saved.scores : {},
+      campaignCompleted: saved.campaignCompleted === true
+    };
+  }
+
+  let progress = loadProgress();
+
+  function saveProgress() {
+    if (Storage && typeof Storage.saveProgress === "function") {
+      Storage.saveProgress(progress);
+      return;
     }
+    try { localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
+  }
+
+  function loadSettings() {
+    if (Storage && typeof Storage.loadSettings === "function") return Storage.loadSettings();
+    const saved = readLegacy(LEGACY_SETTINGS_KEY);
+    if (!saved || typeof saved !== "object") return defaultSettings();
+    return {
+      sound: saved.sound !== false,
+      reducedMotion: saved.reducedMotion === true,
+      hints: saved.hints !== false,
+      masterVolume: clampVolume(saved.masterVolume, 0.8),
+      musicVolume: clampVolume(saved.musicVolume, 0.5),
+      sfx: saved.sfx !== false
+    };
   }
 
   let settings = loadSettings();
 
   function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+    if (Storage && typeof Storage.saveSettings === "function") {
+      Storage.saveSettings(settings);
+      return;
+    }
+    try { localStorage.setItem(LEGACY_SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+  }
+
+  function resetSavedProgress() {
+    if (Storage && typeof Storage.resetProgress === "function") {
+      progress = Storage.resetProgress();
+      return progress;
+    }
+    progress = defaultProgress();
+    saveProgress();
+    return progress;
   }
 
   function setToggleState(id, enabled) {
@@ -213,6 +230,7 @@
   const ALL_SCREENS = [
     "mainMenu",
     "levelSelect",
+    "resetConfirm",
     "levelIntro",
     "pauseMenu",
     "gameOverScreen",
@@ -484,6 +502,24 @@
     window.LighthouseAudio?.victory?.();
   }
 
+  function openResetConfirm() {
+    setScreenOpen("resetConfirm", true);
+    document.getElementById("resetCancelButton")?.focus();
+  }
+
+  function closeResetConfirm() {
+    setScreenOpen("resetConfirm", false);
+    document.getElementById("resetProgress")?.focus();
+  }
+
+  function confirmResetProgress() {
+    resetSavedProgress();
+    renderLevelCards();
+    updateMenuSummary();
+    setScreenOpen("resetConfirm", false);
+    document.getElementById("resetProgress")?.focus();
+  }
+
   function openLevelSelect(returnTo = "mainmenu") {
     levelSelectReturn = returnTo;
     if (returnTo === "gameplay" && game.state === GameState.PLAYING) {
@@ -570,10 +606,13 @@
     open: openLevelSelect,
     start: startLevel,
     getProgress: () => JSON.parse(JSON.stringify(progress)),
+    getSettings: () => JSON.parse(JSON.stringify(settings)),
+    getSaveStatus: () => (Storage && typeof Storage.getStatus === "function" ? Storage.getStatus() : null),
     reset: () => {
-      progress = defaultProgress();
-      saveProgress();
+      resetSavedProgress();
       renderLevelCards();
+      updateMenuSummary();
+      return JSON.parse(JSON.stringify(progress));
     }
   });
 
