@@ -1111,6 +1111,64 @@ class LighthouseGame {
     return true;
   }
 
+  movePlayer(player, dx, dy) {
+    if (!player) return;
+    const nextX = Math.max(player.radius, Math.min(WIDTH - player.radius, player.x + dx));
+    const nextY = Math.max(player.radius, Math.min(HEIGHT - player.radius, player.y + dy));
+
+    const blockedByCircle = (x, y, centerX, centerY, radius) => {
+      const separation = Math.hypot(x - centerX, y - centerY);
+      return separation < player.radius + radius;
+    };
+
+    if (!blockedByCircle(nextX, player.y, this.lighthouse.x, this.lighthouse.y, this.lighthouse.radius - 8)) {
+      player.x = nextX;
+    }
+    if (!blockedByCircle(player.x, nextY, this.lighthouse.x, this.lighthouse.y, this.lighthouse.radius - 8)) {
+      player.y = nextY;
+    }
+
+    for (const component of Object.values(this.components)) {
+      if (blockedByCircle(player.x, player.y, component.x, component.y, component.radius - 18)) {
+        const dxFromCenter = player.x - component.x;
+        const dyFromCenter = player.y - component.y;
+        const distance = Math.max(1, Math.hypot(dxFromCenter, dyFromCenter));
+        player.x = component.x + (dxFromCenter / distance) * (player.radius + component.radius - 18);
+        player.y = component.y + (dyFromCenter / distance) * (player.radius + component.radius - 18);
+      }
+    }
+  }
+
+  takeDamage(amount, sourceX = this.player.x, sourceY = this.player.y, knockbackForce = 150) {
+    const p = this.player;
+    if (p.invulnerable > 0 || this.state !== GameState.PLAYING) return false;
+
+    p.health = Math.max(0, p.health - Math.max(0, Math.round(amount)));
+    p.invulnerable = 0.85;
+    p.hitCooldown = 0.85;
+    p.damageFlash = 0.28;
+
+    const dx = p.x - sourceX;
+    const dy = p.y - sourceY;
+    const distance = Math.max(1, Math.hypot(dx, dy));
+    p.knockbackX = (dx / distance) * knockbackForce;
+    p.knockbackY = (dy / distance) * knockbackForce;
+
+    if (p.health <= 0) {
+      p.health = 0;
+      this.state = GameState.LOSE;
+    }
+    return true;
+  }
+
+  togglePause() {
+    if (this.state === GameState.PLAYING) {
+      this.pause();
+    } else if (this.state === GameState.PAUSED) {
+      this.resume();
+    }
+  }
+
   pause() {
     if (this.state !== GameState.PLAYING) return;
     this.state = GameState.PAUSED;
@@ -1176,6 +1234,7 @@ class LighthouseGame {
       return;
     }
 
+    this.updatePlayerProtection(dt);
     this.updateWeather(dt);
     const p = this.player;
 
@@ -1261,6 +1320,16 @@ class LighthouseGame {
       level3PowerReady &&
       finalPowerReady;
 
+    if (keys.has("Space") &&
+        this.components.generator.repaired &&
+        this.components.mechanism.repaired &&
+        this.components.panel.repaired &&
+        level3PowerReady &&
+        finalPowerReady) {
+      this.beaconCharge = Math.min(100, this.beaconCharge + dt * 28);
+    } else {
+      this.beaconCharge = Math.max(0, this.beaconCharge - dt * 16);
+    }
     if (this.beaconActive && !this.__beaconSoundOn) {
       this.__beaconSoundOn = true;
       GameAudio?.beaconStart?.();
@@ -1624,7 +1693,10 @@ class LighthouseGame {
         } else {
           hazard.lightning.phase = "warning";
           hazard.lightning.phaseTimer = 2.4;
-          if (this.levelNumber === 3 && Array.isArray(hazard.lightning.points)) {
+          if (Array.isArray(hazard.lightning.points) && hazard.lightning.points.length) {
+            const levelPoints = hazard.lightning.points;
+            hazard.lightning.pointIndex = ((hazard.lightning.pointIndex || 0) + 1) % levelPoints.length;
+            let [nextX, nextY] = levelPoints[hazard.lightning.pointIndex];
             if (Math.hypot(nextX - this.player.x, nextY - this.player.y) < 115) {
               nextX = nextX > this.player.x ? nextX + 130 : nextX - 130;
               nextY = nextY > this.player.y ? nextY + 90 : nextY - 90;
@@ -2407,9 +2479,9 @@ class LighthouseGame {
 
     let strength = operational ? 1 : ready ? 0.42 : 0;
     if (this.levelNumber === 3 && this.powerState === "interrupted") {
-      strength *= 0.25 + Math.abs(Math.sin(this.visualTime * 12)) * 0.75;
+      strength *= 0.3 + Math.abs(Math.sin(this.visualTime * 14)) * 0.7;
     } else if (this.levelNumber === 3 && this.powerState === "warning") {
-      strength *= 0.55 + Math.abs(Math.sin(this.visualTime * 5)) * 0.45;
+      strength *= 0.6 + Math.abs(Math.sin(this.visualTime * 6)) * 0.4;
     }
     const activation = this.activationFx.lighthouse || 0;
     strength = Math.min(1.2, strength + activation * 0.55);
@@ -2700,7 +2772,7 @@ class LighthouseGame {
       ctx.fill();
       ctx.stroke();
       ctx.restore();
-           }
+    }
 
     // Wind zone warnings
     for (const zone of h.wind.zones) {
@@ -2955,11 +3027,11 @@ class LighthouseGame {
       ctx.strokeStyle = "#fff6d4";
       ctx.lineWidth = 1.4;
       for (let ray = 0; ray < 4; ray += 1) {
-        const angle = ray * Math.PI / 2;
+        const angle = ray * Math.PI / 2 + this.visualTime * 1.6;
+        const radius = 24 + (ray % 3) * 9;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(angle) * (16 + progress * 18), Math.sin(angle) * (16 + progress * 18));
-        ctx.lineTo(Math.cos(angle) * (23 + progress * 22), Math.sin(angle) * (23 + progress * 22));
-        ctx.stroke();
+        ctx.arc(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2.2, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
       ctx.restore();
@@ -3023,7 +3095,7 @@ class LighthouseGame {
     const phase = p.walkPhase || 0;
     const facing = p.facing >= 0 ? 1 : -1;
     const bob = moving ? Math.abs(Math.sin(phase * 2)) * 1.6 : Math.sin(time * 2) * 0.6;
-    const stride = moving ? Math.sin(phase) * 4.2 : 0;
+    const stride = moving ? Math.sin(phase) *  4.2 : 0;
     const repairing = Boolean(this.repairFx?.active);
 
     ctx.save();
