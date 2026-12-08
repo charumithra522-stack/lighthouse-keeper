@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "lighthouseKeeper.levelProgress.v1";
+  const Scoring = window.LighthouseScoring;
 
   const LEVELS = [
     { id: 1, name: "First Light", difficulty: "Easy", difficultyBars: 1, weather: "mild", duration: 900, description: "Calm seas. Restore the beacon and learn the island." },
@@ -33,24 +34,29 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
   }
 
-  function starsForRun() {
-    if (!game) return 1;
-    if (game.player.health >= 75 && game.elapsed <= game.levelDuration * 0.7) return 3;
-    if (game.player.health >= 40) return 2;
-    return 1;
+  function getRunResult(levelId) {
+    if (game && game.finalResult) return game.finalResult;
+    if (game && Scoring && typeof Scoring.evaluateRun === "function") {
+      return Scoring.evaluateRun(levelId, game);
+    }
+    return {
+      level: levelId,
+      score: Math.max(0, Math.round(game?.score || 0)),
+      stars: 1,
+      breakdown: { components: 0, resources: 0, time: 0, health: 0, objectives: 0, completion: 0, total: Math.max(0, Math.round(game?.score || 0)) },
+      details: { componentsRepaired: 0, componentsTotal: 3, resourcesCollected: 0, resourcesTarget: 0, timeRemaining: 0, health: 0, maxHealth: 100, objectivesCompleted: 0, objectivesTotal: 0 },
+      objectives: []
+    };
   }
 
   function completeCurrentLevel() {
-    if (!game || game.state !== GameState.WIN || game.__progressRecorded) return;
+    if (!game || game.state !== GameState.WIN || game.__progressRecorded) return null;
 
     const levelId = Math.max(1, Math.min(4, game.levelNumber || 1));
-    const stars = starsForRun();
-    const remaining = Math.max(0, Math.ceil(game.levelDuration - game.elapsed));
-    const score = Math.max(100, Math.round(game.score + (game.player.health * 10) + (remaining * 5)));
-
-    const previousStars = Number(progress.completed[levelId]) || 0;
-    progress.completed[levelId] = Math.max(previousStars, stars);
-    progress.scores[levelId] = Math.max(Number(progress.scores[levelId]) || 0, score);
+    const result = getRunResult(levelId);
+    const best = Scoring && typeof Scoring.updateBestResult === "function"
+      ? Scoring.updateBestResult(progress, levelId, result)
+      : null;
 
     if (levelId < LEVELS.length) {
       progress.unlockedLevel = Math.max(progress.unlockedLevel, levelId + 1);
@@ -63,6 +69,7 @@
     game.__progressRecorded = true;
     saveProgress();
     renderLevelCards();
+    return { levelId, result, best };
   }
 
   function starsMarkup(count) {
@@ -108,19 +115,76 @@
 
   let victoryShownForLevel = null;
 
+  function setVictoryText(id, value) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+  }
+
   function showVictory() {
     if (!game || game.state !== GameState.WIN) return;
     const levelId = Math.max(1, Math.min(4, game.levelNumber || 1));
-    if (victoryShownForLevel === levelId) return;
-    victoryShownForLevel = levelId;
+    const runKey = `${levelId}:${game.runId || 0}`;
+    if (victoryShownForLevel === runKey) return;
+    victoryShownForLevel = runKey;
 
-    completeCurrentLevel();
+    const outcome = completeCurrentLevel();
+    const result = outcome?.result || getRunResult(levelId);
     const level = LEVELS.find(item => item.id === levelId);
-    const stars = Number(progress.completed[levelId]) || 1;
+    const previousStars = Number(progress.completed[levelId]) || 0;
+    const previousScore = Number(progress.scores[levelId]) || 0;
+    const best = outcome?.best || {
+      bestStars: previousStars,
+      bestScore: previousScore,
+      newBestStars: result.stars > previousStars,
+      newBestScore: result.score > previousScore
+    };
+    const bestStars = best.bestStars ?? previousStars;
+    const bestScore = best.bestScore ?? previousScore;
+    const starText = [1, 2, 3].map(index => index <= result.stars ? "★" : "☆").join("");
 
     document.getElementById("victoryTitle").textContent = levelId === 4 ? "Campaign Complete" : "The Light is Restored";
-    document.getElementById("victoryStars").textContent = [1, 2, 3].map(index => index <= stars ? "★" : "☆").join("");
-    document.getElementById("victorySummary").textContent = `${level.name} complete — your best score is ${Number(progress.scores[levelId] || 0).toLocaleString()} points. ${levelId < 4 ? `Mission ${String(levelId + 1).padStart(2, "0")} is now unlocked.` : "All lighthouse missions are complete."}`;
+
+    const starsElement = document.getElementById("victoryStars");
+    if (starsElement) {
+      starsElement.textContent = starText;
+      starsElement.setAttribute("aria-label", `${result.stars} out of 3 stars`);
+    }
+
+    document.getElementById("victorySummary").textContent = `${level.name} complete — ${result.stars} of 3 stars. Best on this mission: ${bestStars} star${bestStars === 1 ? "" : "s"}, ${bestScore.toLocaleString()} points. ${levelId < 4 ? `Mission ${String(levelId + 1).padStart(2, "0")} is now unlocked.` : "All lighthouse missions are complete."}`;
+
+    const details = result.details || {};
+    const breakdown = result.breakdown || {};
+    setVictoryText("victoryComponentsScore", Number(breakdown.components || 0).toLocaleString());
+    setVictoryText("victoryComponentsDetail", `${details.componentsRepaired ?? 0}/${details.componentsTotal ?? 3}`);
+    setVictoryText("victoryResourcesScore", Number(breakdown.resources || 0).toLocaleString());
+    setVictoryText("victoryResourcesDetail", `${details.resourcesCollected ?? 0}/${details.resourcesTarget ?? 0}`);
+    setVictoryText("victoryTimeScore", Number(breakdown.time || 0).toLocaleString());
+    setVictoryText("victoryTimeDetail", formatTime(Math.max(0, Math.ceil(details.timeRemaining || 0))));
+    setVictoryText("victoryHealthScore", Number(breakdown.health || 0).toLocaleString());
+    setVictoryText("victoryHealthDetail", `${Math.ceil(details.health || 0)}/${details.maxHealth ?? 100}`);
+    setVictoryText("victoryObjectivesScore", Number(breakdown.objectives || 0).toLocaleString());
+    setVictoryText("victoryObjectivesDetail", `${details.objectivesCompleted ?? 0}/${details.objectivesTotal ?? 0}`);
+    setVictoryText("victoryCompletionScore", Number(breakdown.completion || 0).toLocaleString());
+    setVictoryText("victoryFinalScore", Number(result.score || 0).toLocaleString());
+    setVictoryText("victoryBestScore", Number(bestScore || 0).toLocaleString());
+
+    const newBest = document.getElementById("victoryNewBest");
+    if (newBest) {
+      const isNewBest = Boolean(best.newBestScore || best.newBestStars);
+      newBest.hidden = !isNewBest;
+      newBest.textContent = best.newBestStars && best.newBestScore
+        ? "NEW BEST SCORE & RATING"
+        : best.newBestStars
+          ? "NEW BEST RATING"
+          : "NEW BEST SCORE";
+    }
+
+    const bestNote = document.getElementById("victoryBestNote");
+    if (bestNote) {
+      bestNote.textContent = best.newBestScore || best.newBestStars
+        ? "This run set a new personal best for the mission."
+        : "Best score and rating from an earlier run were preserved.";
+    }
 
     const nextButton = document.getElementById("nextLevelButton");
     if (levelId < 4) {
@@ -200,22 +264,6 @@
     showLevelIntro(levelId);
   }
 
-  function setLevelDifficulty(level) {
-    game.levelNumber = level.id;
-    game.levelDuration = level.duration;
-    game.setWeather(level.weather);
-
-    if (level.id === 1 && typeof game.configureTutorialLevel === "function") {
-      game.configureTutorialLevel();
-    } else if (game.tutorial) {
-      game.tutorial.active = false;
-    }
-
-    if (level.id === 2 && typeof game.configureStormLevel === "function") game.configureStormLevel();
-    if (level.id === 3 && typeof game.configureBrokenBeaconLevel === "function") game.configureBrokenBeaconLevel();
-    if (level.id === 4 && typeof game.configureFinalStormLevel === "function") game.configureFinalStormLevel();
-  }
-
   function beginPendingLevel() {
     victoryShownForLevel = null;
     const level = LEVELS.find(item => item.id === pendingLevelId);
@@ -224,7 +272,6 @@
     game.__progressRecorded = false;
     game.levelNumber = level.id;
     game.start();
-    setLevelDifficulty(level);
 
     const intro = document.getElementById("levelIntro");
     intro?.classList.remove("open");

@@ -112,7 +112,43 @@
         <span class="transition-eyebrow">MISSION COMPLETE</span>
         <h1 id="victoryTitle">The Light is Restored</h1>
         <div id="victoryStars" class="victory-stars" aria-label="Mission rating">★★★</div>
+        <div id="victoryNewBest" class="victory-new-best" hidden>NEW BEST SCORE</div>
         <p id="victorySummary" class="transition-description"></p>
+        <div id="victoryBreakdown" class="victory-breakdown" aria-label="Score breakdown">
+          <div class="victory-score-row">
+            <span>Lighthouse systems <small id="victoryComponentsDetail">0/3</small></span>
+            <strong id="victoryComponentsScore">0</strong>
+          </div>
+          <div class="victory-score-row">
+            <span>Resources collected <small id="victoryResourcesDetail">0/0</small></span>
+            <strong id="victoryResourcesScore">0</strong>
+          </div>
+          <div class="victory-score-row">
+            <span>Time remaining <small id="victoryTimeDetail">00:00</small></span>
+            <strong id="victoryTimeScore">0</strong>
+          </div>
+          <div class="victory-score-row">
+            <span>Health remaining <small id="victoryHealthDetail">0/100</small></span>
+            <strong id="victoryHealthScore">0</strong>
+          </div>
+          <div class="victory-score-row">
+            <span>Objectives completed <small id="victoryObjectivesDetail">0/0</small></span>
+            <strong id="victoryObjectivesScore">0</strong>
+          </div>
+          <div class="victory-score-row">
+            <span>Completion bonus</span>
+            <strong id="victoryCompletionScore">0</strong>
+          </div>
+          <div class="victory-score-row victory-score-total">
+            <span>Final score</span>
+            <strong id="victoryFinalScore">0</strong>
+          </div>
+          <div class="victory-score-row victory-score-best">
+            <span>Best score</span>
+            <strong id="victoryBestScore">0</strong>
+          </div>
+        </div>
+        <p id="victoryBestNote" class="victory-best-note"></p>
         <div class="victory-actions">
           <button id="nextLevelButton" class="transition-primary" type="button">Next Mission</button>
           <button id="replayLevelButton" class="transition-secondary" type="button">Replay Mission</button>
@@ -123,6 +159,7 @@
 
     <button id="missionsButton" type="button" aria-label="Open level selection" title="Open mission selection">▦ <span>Missions</span></button>
   </main>
+  <script src="scoring.js"></script>
   <script src="game.js"></script>
   <script src="script.js"></script>
 </body>

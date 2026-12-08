@@ -2,6 +2,7 @@
 
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
+const Scoring = window.LighthouseScoring;
 
 const WIDTH = canvas.width;
 const HEIGHT = canvas.height;
@@ -63,7 +64,15 @@ class LighthouseGame {
     this.elapsed = 0;
     this.levelNumber = 1;
     this.levelDuration = 600;
+    this.runId = (this.runId || 0) + 1;
+    this.__progressRecorded = false;
     this.score = 0;
+    this.starRating = 0;
+    this.finalResult = null;
+    this.finalScoreRecorded = false;
+    this.rewardLedger = Scoring && typeof Scoring.createScoreLedger === "function"
+      ? Scoring.createScoreLedger()
+      : null;
     this.soundEnabled = this.soundEnabled ?? true;
 
     this.player = {
@@ -149,7 +158,8 @@ class LighthouseGame {
       surgeTimer: 16,
       surgeWarning: false,
       surgeActive: false,
-      surgeDuration: 0
+      surgeDuration: 0,
+      survivedSurge: false
     };
     this.inventory = { metal: 0, electrical: 0, mechanical: 0, energy: 0 };
     this.materialRequirements = {
@@ -449,7 +459,8 @@ class LighthouseGame {
       surgeTimer: 14,
       surgeWarning: false,
       surgeActive: false,
-      surgeDuration: 0
+      surgeDuration: 0,
+      survivedSurge: false
     };
     this.powerState = "offline";
     this.powerInterruptedOnce = false;
@@ -495,9 +506,9 @@ class LighthouseGame {
       panel: { metal: 2, electrical: 3, mechanical: 1, energy: 2 }
     };
 
-    // 21 recoverable parts: enough for exact costs, but not an overwhelming pool.
+    // 22 recoverable parts: enough for exact costs, but not an overwhelming pool.
     const finalMaterials = [
-      ["metal", 230, 390], ["metal", 390, 355], ["metal", 560, 410], ["metal", 820, 390], ["metal", 710, 260],
+      ["metal", 230, 390], ["metal", 390, 355], ["metal", 560, 410], ["metal", 820, 390], ["metal", 710, 260], ["metal", 470, 400],
       ["electrical", 300, 300], ["electrical", 455, 280], ["electrical", 620, 330], ["electrical", 860, 330], ["electrical", 690, 430], ["electrical", 210, 300], ["electrical", 530, 220],
       ["mechanical", 180, 430], ["mechanical", 350, 430], ["mechanical", 540, 380], ["mechanical", 740, 300], ["mechanical", 810, 440],
       ["energy", 430, 440], ["energy", 590, 260], ["energy", 760, 430], ["energy", 290, 250]
@@ -560,8 +571,39 @@ class LighthouseGame {
     this.inventory[item.type] = (this.inventory[item.type] || 0) + 1;
     this.collectionEffects.push({ x: item.x, y: item.y, type: item.type, timer: 0.75 });
     this.playCollectionTone(item.type);
+    const config = Scoring && typeof Scoring.getLevelConfig === "function"
+      ? Scoring.getLevelConfig(this.levelNumber)
+      : null;
+    this.awardPointsOnce(`resource:${item.id}`, config ? config.resourcePoints : 0);
     this.saveLevelInventory();
     return true;
+  }
+
+  awardPointsOnce(rewardKey, points) {
+    if (this.rewardLedger && !this.rewardLedger.awardOnce(rewardKey)) return false;
+    this.score += Math.max(0, Math.round(Number(points) || 0));
+    return true;
+  }
+
+  finalizeRun() {
+    if (this.finalScoreRecorded && this.finalResult) return this.finalResult;
+
+    const result = Scoring && typeof Scoring.evaluateRun === "function"
+      ? Scoring.evaluateRun(this.levelNumber || 1, this)
+      : {
+        level: this.levelNumber || 1,
+        score: Math.max(0, Math.round(this.score)),
+        stars: 1,
+        breakdown: {},
+        details: {},
+        objectives: []
+      };
+
+    this.finalResult = result;
+    this.starRating = result.stars;
+    this.score = result.score;
+    this.finalScoreRecorded = true;
+    return result;
   }
 
   hasResources(cost) {
@@ -794,8 +836,8 @@ class LighthouseGame {
 
         if (this.beamAlignProgress >= 100) {
           this.operational = true;
-          this.score += Math.round(1500 + this.player.health * 5 + (this.levelDuration - this.elapsed) * 2);
           this.tutorial.activated = true;
+          this.finalizeRun();
           this.state = GameState.WIN;
         }
       }
@@ -952,7 +994,13 @@ class LighthouseGame {
               if (this.consumeResources(this.materialRequirements[key])) {
                 component.repaired = true;
                 component.active = true;
-                this.score += key === "generator" ? 500 : key === "mechanism" ? 750 : 1000;
+                const config = Scoring && typeof Scoring.getLevelConfig === "function"
+                  ? Scoring.getLevelConfig(this.levelNumber)
+                  : null;
+                this.awardPointsOnce(
+                  `component:${key}`,
+                  config ? config.componentPoints[key] : 0
+                );
               } else {
                 component.progress = 96;
               }
@@ -1108,7 +1156,8 @@ class LighthouseGame {
     if (this.state === GameState.PAUSED) this.drawPanel("PAUSED", "The sea waits in silence.", "PRESS P OR ESC TO RESUME");
     if (this.state === GameState.WIN) {
       const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
-      const stars = this.player.health >= 75 && this.elapsed <= this.levelDuration * 0.7 ? 3 : this.player.health >= 40 ? 2 : 1;
+      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this) : null);
+      const stars = result ? result.stars : this.starRating || 1;
       const levelName = this.levelNumber === 3
         ? "The Broken Beacon"
         : this.levelNumber === 2
@@ -1116,9 +1165,11 @@ class LighthouseGame {
           : this.levelNumber === 1
             ? "First Light"
             : "The Final Storm";
+      const starText = stars === 3 ? "★★★" : stars === 2 ? "★★☆" : "★☆☆";
+      const scoreText = result ? `  •  ${result.score.toLocaleString()} pts` : "";
       this.drawPanel(
         "THE LIGHT IS RESTORED",
-        `${levelName} complete  •  ${stars === 3 ? "★★★" : stars === 2 ? "★★☆" : "★☆☆"}  •  ${remaining}s remaining`,
+        `${levelName} complete  •  ${starText}  •  ${remaining}s remaining${scoreText}`,
         "PRESS ENTER TO PLAY AGAIN"
       );
     }
@@ -2056,6 +2107,7 @@ class LighthouseGame {
       fs.surgeDuration -= dt;
       if (fs.surgeDuration <= 0) {
         fs.surgeActive = false;
+        fs.survivedSurge = true;
         fs.surgeTimer = 18;
         this.weather.intensity = 1;
         this.weather.rainSpeed = 610;
@@ -2077,7 +2129,7 @@ class LighthouseGame {
         this.beaconActive = true;
         this.beaconAngle = fs.targetAngle;
         this.beaconCharge = 100;
-        this.score += Math.round(3000 + this.player.health * 12 + (this.levelDuration - this.elapsed) * 4);
+        this.finalizeRun();
         this.state = GameState.WIN;
         try { localStorage.setItem("lighthouseKeeper.campaignCompleted.v1", "true"); } catch (_) {}
       }
