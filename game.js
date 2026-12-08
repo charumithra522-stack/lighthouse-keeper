@@ -3,6 +3,7 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const Scoring = window.LighthouseScoring;
+const GameAudio = window.LighthouseAudio || null;
 
 const WIDTH = canvas.width;
 const HEIGHT = canvas.height;
@@ -73,6 +74,10 @@ class LighthouseGame {
       ? Scoring.createScoreLedger()
       : null;
     this.soundEnabled = this.soundEnabled ?? true;
+    this.footstepTimer = 0;
+    this.__beaconSoundOn = false;
+    GameAudio?.repairStop?.();
+    GameAudio?.beaconStop?.();
 
     this.player = {
       x: 150,
@@ -254,6 +259,7 @@ class LighthouseGame {
     this.configureStormLevel();
     this.configureBrokenBeaconLevel();
     this.configureFinalStormLevel();
+    GameAudio?.startGame?.(settings.weather);
   }
 
   configureTutorialLevel() {
@@ -542,26 +548,7 @@ class LighthouseGame {
   }
 
   playCollectionTone(type) {
-    try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return;
-      if (!this.audioContext) this.audioContext = new AudioContextClass();
-      const context = this.audioContext;
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const frequencies = { metal: 620, electrical: 880, mechanical: 480, energy: 1040 };
-      oscillator.type = type === "mechanical" ? "square" : "sine";
-      const frequency = frequencies[type] || 700;
-      oscillator.frequency.setValueAtTime(frequency, context.currentTime);
-      oscillator.frequency.exponentialRampToValueAtTime(frequency * 1.25, context.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.0001, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.09, context.currentTime + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start();
-      oscillator.stop(context.currentTime + 0.18);
-    } catch (_) {}
+    GameAudio?.collect?.(type);
   }
 
   collectResource(item) {
@@ -616,9 +603,21 @@ class LighthouseGame {
     return true;
   }
 
+  pause() {
+    if (this.state !== GameState.PLAYING) return;
+    this.state = GameState.PAUSED;
+    GameAudio?.pause?.();
+  }
+
+  resume() {
+    if (this.state !== GameState.PAUSED) return;
+    this.state = GameState.PLAYING;
+    GameAudio?.resume?.();
+  }
+
   togglePause() {
-    if (this.state === GameState.PLAYING) this.state = GameState.PAUSED;
-    else if (this.state === GameState.PAUSED) this.state = GameState.PLAYING;
+    if (this.state === GameState.PLAYING) this.pause();
+    else if (this.state === GameState.PAUSED) this.resume();
   }
 
   isOnIsland(x, y, radius = 15) {
@@ -671,6 +670,7 @@ class LighthouseGame {
     p.invulnerable = 1.35;
     p.hitCooldown = 1.35;
     p.damageFlash = 0.38;
+    GameAudio?.damage?.();
 
     const dx = p.x - sourceX;
     const dy = p.y - sourceY;
@@ -752,6 +752,16 @@ class LighthouseGame {
     p.x = Math.max(25, Math.min(WIDTH - 25, p.x));
     p.y = Math.max(25, Math.min(HEIGHT - 25, p.y));
 
+    if (p.moving && Math.hypot(p.vx, p.vy) > 20) {
+      this.footstepTimer -= dt;
+      if (this.footstepTimer <= 0) {
+        GameAudio?.footstep?.();
+        this.footstepTimer = 0.3 + Math.random() * 0.06;
+      }
+    } else {
+      this.footstepTimer = 0.14;
+    }
+
     this.updateComponents(dt);
     this.updateBrokenBeaconSystems(dt);
 
@@ -768,6 +778,14 @@ class LighthouseGame {
       this.components.panel.repaired &&
       level3PowerReady &&
       finalPowerReady;
+
+    if (this.beaconActive && !this.__beaconSoundOn) {
+      this.__beaconSoundOn = true;
+      GameAudio?.beaconStart?.();
+    } else if (!this.beaconActive && this.__beaconSoundOn) {
+      this.__beaconSoundOn = false;
+      GameAudio?.beaconStop?.();
+    }
 
     for (const material of this.materials) {
       material.pulse += dt * 2;
@@ -837,6 +855,11 @@ class LighthouseGame {
           this.operational = true;
           this.tutorial.activated = true;
           this.finalizeRun();
+          if (this.__beaconSoundOn) {
+            this.__beaconSoundOn = false;
+            GameAudio?.beaconStop?.();
+          }
+          GameAudio?.lighthouseActivated?.();
           this.state = GameState.WIN;
         }
       }
@@ -958,6 +981,7 @@ class LighthouseGame {
 
   updateComponents(dt) {
     this.activeComponent = null;
+    let repairing = false;
 
     for (const [key, component] of Object.entries(this.components)) {
       const distance = Math.hypot(
@@ -988,11 +1012,14 @@ class LighthouseGame {
 
           if (prerequisites && materialReady) {
             const repairRate = this.levelNumber === 1 ? 34 : this.levelNumber === 2 ? 28 : this.levelNumber === 3 ? 24 : 22;
+            repairing = true;
             component.progress = Math.min(100, component.progress + dt * repairRate);
             if (component.progress >= 100) {
               if (this.consumeResources(this.materialRequirements[key])) {
                 component.repaired = true;
                 component.active = true;
+                repairing = false;
+                GameAudio?.repairComplete?.();
                 const config = Scoring && typeof Scoring.getLevelConfig === "function"
                   ? Scoring.getLevelConfig(this.levelNumber)
                   : null;
@@ -1009,12 +1036,16 @@ class LighthouseGame {
       }
     }
 
+    if (repairing) GameAudio?.repairStart?.();
+    else GameAudio?.repairStop?.();
+
     this.ePressed = false;
   }
 
   setWeather(name) {
     if (!this.weatherPresets[name]) return;
     this.weather = { ...this.weatherPresets[name] };
+    GameAudio?.setWeather?.(name);
   }
 
   updateWeather(dt) {
@@ -1026,6 +1057,7 @@ class LighthouseGame {
       if (Math.random() < this.weather.lightningChance) {
         this.lightningFlash = 0.8 + this.weather.intensity * 0.2;
         this.thunderPulse = 0.5 + this.weather.intensity * 0.5;
+        GameAudio?.lightning?.(this.weather.intensity);
       }
       this.nextLightning = 1.8 + Math.random() * (5.5 - this.weather.intensity * 2.5);
     }
@@ -1101,6 +1133,7 @@ class LighthouseGame {
           hazard.lightning.phase = "danger";
           hazard.lightning.phaseTimer = 0.55;
           hazard.lightning.pulse = 1;
+          GameAudio?.lightning?.(1);
         } else {
           hazard.lightning.phase = "warning";
           hazard.lightning.phaseTimer = 2.4;
@@ -2037,6 +2070,7 @@ class LighthouseGame {
       if (this.stormSpike.timer <= 0) {
         this.stormSpike.warning = true;
         this.stormSpike.timer = 5;
+        GameAudio?.surgeWarning?.();
       }
     }
 
@@ -2118,6 +2152,7 @@ class LighthouseGame {
       if (fs.surgeTimer <= 0) {
         fs.surgeWarning = true;
         fs.surgeTimer = 4;
+        GameAudio?.surgeWarning?.();
       }
     }
 
@@ -2129,6 +2164,11 @@ class LighthouseGame {
         this.beaconAngle = fs.targetAngle;
         this.beaconCharge = 100;
         this.finalizeRun();
+        if (this.__beaconSoundOn) {
+          this.__beaconSoundOn = false;
+          GameAudio?.beaconStop?.();
+        }
+        GameAudio?.lighthouseActivated?.();
         this.state = GameState.WIN;
         try { localStorage.setItem("lighthouseKeeper.campaignCompleted.v1", "true"); } catch (_) {}
       }
@@ -2163,13 +2203,8 @@ new Input();
 window.addEventListener("DOMContentLoaded", () => {
   const pauseButton = document.getElementById("pauseButton");
   const restartButton = document.getElementById("restartButton");
-  const soundButton = document.getElementById("soundButton");
   if (pauseButton) pauseButton.addEventListener("click", () => game.togglePause());
   if (restartButton) restartButton.addEventListener("click", () => game.start());
-  if (soundButton) soundButton.addEventListener("click", () => {
-    game.soundEnabled = !game.soundEnabled;
-    soundButton.setAttribute("aria-pressed", String(game.soundEnabled));
-  });
 });
 
 function gameLoop(timestamp) {

@@ -35,7 +35,20 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
   }
 
-  const defaultSettings = () => ({ sound: true, reducedMotion: false, hints: true });
+  const defaultSettings = () => ({
+    sound: true,
+    reducedMotion: false,
+    hints: true,
+    masterVolume: 0.8,
+    musicVolume: 0.5,
+    sfx: true
+  });
+
+  function clampVolume(value, fallback) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return fallback;
+    return Math.max(0, Math.min(1, number));
+  }
 
   function loadSettings() {
     try {
@@ -44,7 +57,10 @@
       return {
         sound: saved.sound !== false,
         reducedMotion: saved.reducedMotion === true,
-        hints: saved.hints !== false
+        hints: saved.hints !== false,
+        masterVolume: clampVolume(saved.masterVolume, 0.8),
+        musicVolume: clampVolume(saved.musicVolume, 0.5),
+        sfx: saved.sfx !== false
       };
     } catch (_) {
       return defaultSettings();
@@ -64,7 +80,24 @@
     button.textContent = enabled ? "On" : "Off";
   }
 
+  function setVolumeControl(id, value) {
+    const input = document.getElementById(id);
+    const output = document.getElementById(`${id}Value`);
+    const percent = Math.round(Math.max(0, Math.min(1, value)) * 100);
+    if (input) input.value = String(percent);
+    if (output) output.textContent = `${percent}%`;
+  }
+
   function applySettings() {
+    const audio = window.LighthouseAudio;
+    if (audio && typeof audio.setSettings === "function") {
+      audio.setSettings({
+        sound: settings.sound,
+        masterVolume: settings.masterVolume,
+        musicVolume: settings.musicVolume,
+        sfx: settings.sfx
+      });
+    }
     if (typeof game !== "undefined" && game) game.soundEnabled = settings.sound;
 
     const shell = document.querySelector(".game-shell");
@@ -72,11 +105,20 @@
     shell?.classList.toggle("hide-hints", !settings.hints);
 
     const soundButton = document.getElementById("soundButton");
-    if (soundButton) soundButton.setAttribute("aria-pressed", String(settings.sound));
+    if (soundButton) {
+      soundButton.setAttribute("aria-pressed", String(settings.sound));
+      soundButton.setAttribute("aria-label", settings.sound ? "Mute sound" : "Unmute sound");
+      soundButton.setAttribute("title", settings.sound ? "Mute sound" : "Unmute sound");
+      const icon = soundButton.firstChild;
+      if (icon && icon.nodeType === 3) icon.nodeValue = settings.sound ? "🔊 " : "🔇 ";
+    }
 
     setToggleState("settingsSoundToggle", settings.sound);
+    setToggleState("settingsSfxToggle", settings.sfx);
     setToggleState("settingsMotionToggle", settings.reducedMotion);
     setToggleState("settingsHintsToggle", settings.hints);
+    setVolumeControl("settingsMasterVolume", settings.masterVolume);
+    setVolumeControl("settingsMusicVolume", settings.musicVolume);
   }
 
   function getRunResult(levelId) {
@@ -191,6 +233,9 @@
     currentScreen = "gameplay";
     hideScreens();
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    if (typeof game !== "undefined" && game && game.state === GameState.PLAYING) {
+      window.LighthouseAudio?.resume?.();
+    }
   }
 
   function updateMenuSummary() {
@@ -239,6 +284,7 @@
     document.querySelector(".game-shell")?.classList.add("menu-open");
     game.state = GameState.MENU;
     lastGameState = GameState.MENU;
+    window.LighthouseAudio?.enterMenu?.();
     updateMenuSummary();
   }
 
@@ -257,6 +303,7 @@
     hideScreens();
     setScreenOpen("pauseMenu", true);
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    window.LighthouseAudio?.pause?.();
     pauseRunSummary();
   }
 
@@ -290,6 +337,7 @@
     hideScreens();
     setScreenOpen("gameOverScreen", true);
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    window.LighthouseAudio?.gameOver?.();
   }
 
   function openSettings(returnTo = "mainmenu") {
@@ -298,6 +346,7 @@
     hideScreens();
     setScreenOpen("settingsScreen", true);
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    window.LighthouseAudio?.pause?.();
     applySettings();
   }
 
@@ -332,7 +381,7 @@
   function closeLevelSelect() {
     setScreenOpen("levelSelect", false);
     if (levelSelectReturn === "gameplay") {
-      game.state = GameState.PLAYING;
+      if (typeof game.resume === "function") game.resume();
       lastGameState = GameState.PLAYING;
       showGameplay();
     } else if (levelSelectReturn === "pause") {
@@ -429,12 +478,13 @@
     hideScreens();
     setScreenOpen("victoryScreen", true);
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    window.LighthouseAudio?.victory?.();
   }
 
   function openLevelSelect(returnTo = "mainmenu") {
     levelSelectReturn = returnTo;
     if (returnTo === "gameplay" && game.state === GameState.PLAYING) {
-      game.state = GameState.PAUSED;
+      if (typeof game.pause === "function") game.pause();
       lastGameState = GameState.PAUSED;
     }
     currentScreen = "levels";
@@ -442,6 +492,7 @@
     renderLevelCards();
     setScreenOpen("levelSelect", true);
     document.querySelector(".game-shell")?.classList.remove("menu-open");
+    window.LighthouseAudio?.pause?.();
   }
 
   function updateHudLabels() {
@@ -562,7 +613,7 @@
     document.getElementById("beginLevel")?.addEventListener("click", beginPendingLevel);
 
     document.getElementById("resumeButton")?.addEventListener("click", () => {
-      game.state = GameState.PLAYING;
+      if (typeof game.resume === "function") game.resume();
       lastGameState = GameState.PLAYING;
       showGameplay();
     });
@@ -603,6 +654,11 @@
       saveSettings();
       applySettings();
     });
+    document.getElementById("settingsSfxToggle")?.addEventListener("click", () => {
+      settings.sfx = !settings.sfx;
+      saveSettings();
+      applySettings();
+    });
     document.getElementById("settingsMotionToggle")?.addEventListener("click", () => {
       settings.reducedMotion = !settings.reducedMotion;
       saveSettings();
@@ -613,15 +669,25 @@
       saveSettings();
       applySettings();
     });
+    document.getElementById("settingsMasterVolume")?.addEventListener("input", event => {
+      settings.masterVolume = clampVolume(Number(event.target.value) / 100, 0.8);
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("settingsMusicVolume")?.addEventListener("input", event => {
+      settings.musicVolume = clampVolume(Number(event.target.value) / 100, 0.5);
+      saveSettings();
+      applySettings();
+    });
     document.getElementById("settingsBackButton")?.addEventListener("click", closeSettings);
     document.getElementById("settingsMainMenuButton")?.addEventListener("click", returnToMainMenu);
 
     document.getElementById("howToBackButton")?.addEventListener("click", closeHowToPlay);
 
     document.getElementById("soundButton")?.addEventListener("click", () => {
-      settings.sound = Boolean(game.soundEnabled);
+      settings.sound = !settings.sound;
       saveSettings();
-      setToggleState("settingsSoundToggle", settings.sound);
+      applySettings();
     });
 
     if (closeButton) closeButton.addEventListener("click", closeLevelSelect);
@@ -650,7 +716,7 @@
         closeLevelSelect();
       } else if (currentScreen === "pause") {
         event.preventDefault();
-        game.state = GameState.PLAYING;
+        if (typeof game.resume === "function") game.resume();
         lastGameState = GameState.PLAYING;
         showGameplay();
       } else if (currentScreen === "intro") {

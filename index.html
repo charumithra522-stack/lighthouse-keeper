@@ -195,10 +195,37 @@
         <div class="settings-list">
           <div class="setting-row">
             <div>
-              <strong>Sound effects</strong>
-              <small>Collection tones and interface audio cues.</small>
+              <strong>Master sound</strong>
+              <small>Mute or restore every sound in the game.</small>
             </div>
             <button id="settingsSoundToggle" class="toggle-button" type="button" aria-pressed="true">On</button>
+          </div>
+          <div class="setting-row setting-row-volume">
+            <div>
+              <strong>Master volume</strong>
+              <small>Overall level for ambience, effects and music.</small>
+            </div>
+            <div class="volume-control">
+              <input id="settingsMasterVolume" type="range" min="0" max="100" step="1" value="80" aria-label="Master volume">
+              <output id="settingsMasterVolumeValue" for="settingsMasterVolume">80%</output>
+            </div>
+          </div>
+          <div class="setting-row setting-row-volume">
+            <div>
+              <strong>Music volume</strong>
+              <small>Level for the background score only.</small>
+            </div>
+            <div class="volume-control">
+              <input id="settingsMusicVolume" type="range" min="0" max="100" step="1" value="50" aria-label="Music volume">
+              <output id="settingsMusicVolumeValue" for="settingsMusicVolume">50%</output>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Sound effects</strong>
+              <small>Footsteps, resources, repairs and storm effects.</small>
+            </div>
+            <button id="settingsSfxToggle" class="toggle-button" type="button" aria-pressed="true">On</button>
           </div>
           <div class="setting-row">
             <div>
@@ -350,6 +377,7 @@
     <button id="missionsButton" type="button" aria-label="Open level selection" title="Open mission selection">▦ <span>Missions</span></button>
   </main>
   <script src="scoring.js"></script>
+  <script src="audio.js"></script>
   <script src="game.js"></script>
   <script src="script.js"></script>
 </body>

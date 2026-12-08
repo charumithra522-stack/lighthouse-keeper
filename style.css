@@ -861,6 +861,63 @@ body {
   background: linear-gradient(180deg, #9fe0b9, #78c79d);
 }
 
+.setting-row-volume {
+  align-items: center;
+}
+
+.volume-control {
+  display: flex;
+  flex: 0 1 240px;
+  align-items: center;
+  gap: 12px;
+  min-width: 180px;
+}
+
+.volume-control input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(232, 185, 105, 0.85), rgba(232, 185, 105, 0.28));
+  outline: none;
+  cursor: pointer;
+}
+
+.volume-control input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #f4e2b8;
+  border-radius: 50%;
+  background: #1a3547;
+  box-shadow: 0 0 0 3px rgba(232, 185, 105, 0.18);
+  cursor: pointer;
+}
+
+.volume-control input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #f4e2b8;
+  border-radius: 50%;
+  background: #1a3547;
+  box-shadow: 0 0 0 3px rgba(232, 185, 105, 0.18);
+  cursor: pointer;
+}
+
+.volume-control input[type="range"]:focus-visible {
+  box-shadow: 0 0 0 3px rgba(255, 222, 150, 0.35);
+}
+
+.volume-control output {
+  flex: 0 0 42px;
+  color: #e8b969;
+  font: 700 11px "Trebuchet MS", sans-serif;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* How to play --------------------------------------------------------------- */
 
 .howto-screen { z-index: 62; }
@@ -971,6 +1028,7 @@ body.reduced-motion * {
   .result-stats { grid-template-columns: 1fr; }
   .setting-row { flex-direction: column; align-items: flex-start; }
   .setting-row .toggle-button { width: 100%; }
+  .volume-control { flex: 1 1 auto; width: 100%; }
 }
 
 @media (max-height: 640px) {
