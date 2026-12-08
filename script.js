@@ -5,6 +5,7 @@
   const LEGACY_SETTINGS_KEY = "lighthouseKeeper.settings.v1";
   const Storage = window.LighthouseSave || null;
   const Scoring = window.LighthouseScoring;
+  const GameState = window.GameState;
 
   const LEVELS = [
     { id: 1, name: "First Light", difficulty: "Easy", difficultyBars: 1, weather: "mild", duration: 900, description: "Calm seas. Restore the beacon and learn the island." },

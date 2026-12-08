@@ -989,1254 +989,139 @@ class LighthouseGame {
     this.ePressed = false;
   }
 
-  setWeather(name) {
-    if (!this.weatherPresets[name]) return;
-    this.weather = { ...this.weatherPresets[name] };
-    GameAudio?.setWeather?.(name);
+  // Runtime compatibility methods referenced by the UI and game loop.
+  start() {
+    const selected = this.levelNumber || 1;
+    this.reset();
+    this.levelNumber = Math.max(1, Math.min(4, selected));
+    const levels = { 1:[900,"mild",true], 2:[600,"storm",false], 3:[540,"storm",false], 4:[450,"severe",false] };
+    const config = levels[this.levelNumber];
+    this.levelDuration = config[0];
+    this.setWeather(config[1]);
+    this.tutorial.active = config[2];
+    this.inventory = { metal:0, electrical:0, mechanical:0, energy:0 };
+    try { localStorage.removeItem(this.inventorySaveKey); } catch (_) {}
+    this.state = GameState.PLAYING;
+    this.lastTime = performance.now();
+    keys.clear();
   }
+  pause() { if (this.state === GameState.PLAYING) this.state = GameState.PAUSED; }
+  resume() { if (this.state === GameState.PAUSED) { this.state = GameState.PLAYING; this.lastTime = performance.now(); keys.clear(); } }
+  togglePause() { if (this.state === GameState.PLAYING) this.pause(); else if (this.state === GameState.PAUSED) this.resume(); }
 
-  updateWeather(dt) {
-    this.nextLightning -= dt;
+  setWeather(name) { if (this.weatherPresets[name]) { this.weather = { ...this.weatherPresets[name] }; GameAudio?.setWeather?.(name); } }
 
-    if (this.nextLightning <= 0) {
-      if (Math.random() < this.weather.lightningChance) {
-        this.triggerLightningStrike(
-          270 + Math.random() * 520,
-          250 + Math.random() * 130,
-          this.weather.intensity
-        );
-        GameAudio?.lightning?.(this.weather.intensity);
+  loadLevelSave() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.inventorySaveKey));
+      if (saved) for (const type of ["metal","electrical","mechanical","energy"]) {
+        const value = Number(saved[type]);
+        if (Number.isFinite(value) && value >= 0) this.inventory[type] = value;
       }
-      this.nextLightning = 1.8 + Math.random() * (5.5 - this.weather.intensity * 2.5);
-    }
-
-    this.updateHazards(dt);
+    } catch (_) {}
   }
 
-  updateHazards(dt) {
-    const hazard = this.hazards;
+  saveLevelSave() { try { localStorage.setItem(this.inventorySaveKey, JSON.stringify(this.inventory)); } catch (_) {} }
 
-    if (hazard.debris.active) {
-      for (const piece of hazard.debris.pieces) {
-        piece.x += piece.vx * dt;
-        piece.y += piece.vy * dt + Math.sin(this.elapsed * 2.2 + piece.rotation) * 12 * dt;
+  collectResource(material) {
+    if (!material || material.collected) return;
+    material.collected = true;
+    if (Object.prototype.hasOwnProperty.call(this.inventory, material.type)) this.inventory[material.type] += 1;
+    this.saveLevelSave();
+    this.awardPointsOnce(`resource:${material.id}`, 40);
+    this.collectionEffects.push({ x:material.x, y:material.y, timer:0.75, type:material.type });
+    GameAudio?.collect?.(material.type);
+  }
 
-        if (piece.x < -60 || piece.x > WIDTH + 60) {
-          piece.x = piece.vx > 0 ? -40 : WIDTH + 40;
-          piece.y = 280 + (piece.rotation * 31) % 170;
-        }
+  consumeResources(requirements) {
+    for (const type of ["metal","electrical","mechanical","energy"]) if ((this.inventory[type] || 0) < (requirements[type] || 0)) return false;
+    for (const type of ["metal","electrical","mechanical","energy"]) this.inventory[type] -= requirements[type] || 0;
+    this.saveLevelSave();
+    return true;
+  }
 
-        if (Math.hypot(this.player.x - piece.x, this.player.y - piece.y) < this.player.radius + piece.radius) {
-          this.takeDamage(12, piece.x, piece.y, 230);
-        }
-      }
-    }
+  awardPointsOnce(key, points) {
+    if (!this.rewardLedger || typeof this.rewardLedger.award !== "function") { this.score += Math.max(0, Math.round(points)); return; }
+    if (this.rewardLedger.award(key, points) !== false) this.score += Math.max(0, Math.round(points));
+  }
 
-    if (hazard.ocean.active) {
-      hazard.ocean.phaseTimer -= dt;
-      if (hazard.ocean.phaseTimer <= 0) {
-        if (hazard.ocean.phase === "warning") {
-          hazard.ocean.phase = "danger";
-          hazard.ocean.phaseTimer = this.levelNumber === 3
-            ? (hazard.ocean.dangerDuration || 1.35)
-            : (this.levelNumber === 2 ? 0.75 : 1.0);
-        } else {
-          hazard.ocean.phase = "warning";
-          hazard.ocean.phaseTimer = this.levelNumber === 3
-            ? (hazard.ocean.warningDuration || 2.2)
-            : 2.2;
-        }
-      }
+  movePlayer(player, dx, dy) {
+    const nx = player.x + dx;
+    const ny = player.y + dy;
+    if (nx > 58 && nx < WIDTH - 58 && ny > 205 && ny < HEIGHT - 32) { player.x = nx; player.y = ny; }
+    else { player.vx *= 0.25; player.vy *= 0.25; }
+  }
 
-      if (hazard.ocean.phase === "danger") {
-        const onLeftEdge = this.player.x < hazard.ocean.edgeWidth;
-        const onRightEdge = this.player.x > WIDTH - hazard.ocean.edgeWidth;
-        if ((hazard.ocean.side === "left" && onLeftEdge) ||
-            (hazard.ocean.side === "right" && onRightEdge)) {
-          this.takeDamage(18, this.player.x, this.player.y < 405 ? 320 : 500, 170);
-        }
-      }
+  updatePlayerProtection(dt) {
+    this.player.invulnerable = Math.max(0, (this.player.invulnerable || 0) - dt);
+    this.player.hitCooldown = Math.max(0, (this.player.hitCooldown || 0) - dt);
+    this.player.damageFlash = Math.max(0, (this.player.damageFlash || 0) - dt);
+  }
 
-      // The outer edge is intentionally a narrow, telegraphed strike zone.
-      // Avoiding the marked edge removes all wave damage.
-    }
+  takeDamage(amount, sourceX, sourceY, knockback) {
+    if (this.player.invulnerable > 0 || this.state !== GameState.PLAYING) return;
+    this.player.health = Math.max(0, this.player.health - (Math.max(0, Number(amount) || 0)));
+    this.player.invulnerable = 0.55;
+    this.player.damageFlash = 0.3;
+    const dx = this.player.x - sourceX;
+    const dy = this.player.y - sourceY;
+    const distance = Math.hypot(dx, dy) || 1;
+    this.player.vx = dx / distance * (knockback || 180);
+    this.player.vy = dy / distance * (knockback || 180);
+    GameAudio?.damage?.();
+  }
 
-    if (hazard.wind.active) {
-      for (const zone of hazard.wind.zones) {
-        if (Math.abs(this.player.x - zone.x) < zone.width / 2 &&
-            Math.abs(this.player.y - zone.y) < zone.height / 2) {
-          const side = this.player.x < zone.x ? -1 : 1;
-          const vertical = this.player.y < zone.y ? -1 : 1;
-          this.player.vx += side * zone.force * dt;
-          this.player.vy += vertical * zone.force * dt;
-        }
-      }
-    }
-
-    if (hazard.lightning.active) {
-      hazard.lightning.phaseTimer -= dt;
-      if (hazard.lightning.phaseTimer <= 0) {
-        if (hazard.lightning.phase === "warning") {
-          hazard.lightning.phase = "danger";
-          hazard.lightning.phaseTimer = 0.55;
-          hazard.lightning.pulse = 1;
-          this.triggerLightningStrike(hazard.lightning.x, hazard.lightning.y, 1);
-          GameAudio?.lightning?.(1);
-        } else {
-          hazard.lightning.phase = "warning";
-          hazard.lightning.phaseTimer = 2.4;
-          if (Array.isArray(hazard.lightning.points) && hazard.lightning.points.length) {
-            const levelPoints = hazard.lightning.points;
-            hazard.lightning.pointIndex = ((hazard.lightning.pointIndex || 0) + 1) % levelPoints.length;
-            let [nextX, nextY] = levelPoints[hazard.lightning.pointIndex];
-            if (Math.hypot(nextX - this.player.x, nextY - this.player.y) < 115) {
-              nextX = nextX > this.player.x ? nextX + 130 : nextX - 130;
-              nextY = nextY > this.player.y ? nextY + 90 : nextY - 90;
-            }
-            nextX = Math.max(170, Math.min(WIDTH - 170, nextX));
-            nextY = Math.max(260, Math.min(470, nextY));
-            hazard.lightning.x = nextX;
-            hazard.lightning.y = nextY;
-          }
-        }
-      }
-
-      if (hazard.lightning.phase === "danger" &&
-          Math.hypot(this.player.x - hazard.lightning.x, this.player.y - hazard.lightning.y) < hazard.lightning.radius) {
-        this.takeDamage(20, hazard.lightning.x, hazard.lightning.y, 260);
-      }
-      hazard.lightning.pulse = Math.max(0, hazard.lightning.pulse - dt);
+  finalizeRun() {
+    if (this.finalScoreRecorded) return;
+    this.finalScoreRecorded = true;
+    if (Scoring && typeof Scoring.evaluateRun === "function") {
+      this.finalResult = Scoring.evaluateRun(this.levelNumber, this);
+      this.starRating = this.finalResult.stars;
     }
   }
 
-  triggerWave(x, y) {
-    const wave = ctx.createLinearGradient(x, y, x, y + 60);
-    wave.addColorStop(0, "rgba(255, 255, 255, 0.1)");
-    wave.addColorStop(0.5, "rgba(255, 255, 255, 0.3)");
-    wave.addColorStop(1, "rgba(255, 255, 255, 0.1)");
-    ctx.fillStyle = wave;
-    ctx.fillRect(x - 50, y, 100, 60);
-  }
+  endGame() { if (this.state === GameState.PLAYING) this.state = GameState.LOSE; }
 
-  render() {
-    this.drawWorld();
-
-    if (this.state === GameState.MENU) this.drawPanel("LIGHTHOUSE KEEPER", "Explore the island, gather repair materials, and restore the lighthouse.", "PRESS ENTER TO BEGIN");
-    if (this.state === GameState.PAUSED) this.drawPanel("PAUSED", "The sea waits in silence.", "PRESS P OR ESC TO RESUME");
-    if (this.state === GameState.WIN) {
-      const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
-      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this) : null);
-      const stars = result ? result.stars : this.starRating || 1;
-      const levelName = this.levelNumber === 3
-        ? "The Broken Beacon"
-        : this.levelNumber === 2
-          ? "Storm Approaches"
-          : this.levelNumber === 1
-            ? "First Light"
-            : "The Final Storm";
-      const starText = stars === 3 ? "★★★" : stars === 2 ? "★★☆" : "★☆☆";
-      const scoreText = result ? `  •  ${result.score.toLocaleString()} pts` : "";
-      this.drawPanel(
-        "THE LIGHT IS RESTORED",
-        `${levelName} complete  •  ${starText}  •  ${remaining}s remaining${scoreText}`,
-        "PRESS ENTER TO PLAY AGAIN"
-      );
+  updateBrokenBeaconSystems(dt) {
+    if (this.levelNumber !== 3) return;
+    if (!this.powerInterruptedOnce) {
+      this.powerInterruptionTimer -= dt;
+      if (this.powerInterruptionTimer <= 8 && this.powerInterruptionTimer > 5) this.powerState = "warning";
+      if (this.powerInterruptionTimer <= 5) this.powerState = "interrupted";
     }
-    if (this.state === GameState.LOSE) this.drawPanel("LOST TO THE FOG", "The lighthouse went dark.", "PRESS ENTER TO TRY AGAIN");
-
-    this.drawTutorialMarkers();
-    this.drawBrokenBeaconWarnings();
-  }
-
-  drawPanel(title, subtitle, prompt) {
-    const panelWidth = 520;
-    const panelHeight = 150;
-    const x = (WIDTH - panelWidth) / 2;
-    const y = (HEIGHT - panelHeight) / 2;
-
-    ctx.save();
-    ctx.fillStyle = "rgba(4, 13, 24, 0.88)";
-    ctx.strokeStyle = "rgba(205, 226, 223, 0.22)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(x, y, panelWidth, panelHeight, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "#edf5f2";
-    ctx.font = "800 26px Trebuchet MS";
-    ctx.textAlign = "center";
-    ctx.fillText(title, WIDTH / 2, y + 48);
-
-    ctx.fillStyle = "#aec1bf";
-    ctx.font = "600 12px Trebuchet MS";
-    ctx.fillText(subtitle, WIDTH / 2, y + 78);
-
-    ctx.fillStyle = "#f2c76f";
-    ctx.font = "800 11px Trebuchet MS";
-    ctx.fillText(prompt, WIDTH / 2, y + 116);
-    ctx.restore();
-  }
-
-  drawWorld() {
-    this.ensureSceneLayers();
-    ctx.drawImage(this._layers.sky, 0, 0);
-
-    this.drawStormGlow();
-    this.drawClouds();
-    this.drawMoon();
-    this.drawOcean();
-    ctx.drawImage(this._layers.land, 0, 0);
-    this.drawShore();
-
-    this.drawLighthouse();
-    this.drawLighthouseIllumination();
-    this.drawComponentStations();
-
-    if (this.beaconActive) {
-      ctx.save();
-      ctx.translate(this.player.x, this.player.y);
-      ctx.rotate(this.beaconAngle);
-      const beam = ctx.createLinearGradient(0, 0, 270, 0);
-      beam.addColorStop(0, "rgba(255, 235, 168, 0.56)");
-      beam.addColorStop(0.7, "rgba(255, 235, 168, 0.2)");
-      beam.addColorStop(1, "rgba(255, 235, 168, 0)");
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = beam;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(270, -44);
-      ctx.lineTo(270, 44);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      ctx.restore();
-    }
-
-    for (const material of this.materials) {
-      if (!material.collected) this.drawMaterial(material);
-    }
-    this.drawCollectionEffects();
-    this.drawParticles();
-    for (const fog of this.foglings) this.drawFogling(fog);
-    this.drawKeeper();
-    this.drawRain();
-    this.drawHazards();
-    this.drawVictoryEffects();
-  }
-
-  ensureSceneLayers() {
-    if (!this._layers) this._layers = { sky: null, land: null };
-    const makeLayer = () => {
-      const layer = document.createElement("canvas");
-      layer.width = WIDTH;
-      layer.height = HEIGHT;
-      return layer;
-    };
-
-    if (!this._layers.sky) {
-      const layer = makeLayer();
-      const target = layer.getContext("2d");
-      const sky = target.createLinearGradient(0, 0, 0, HEIGHT);
-      sky.addColorStop(0, "#09182c");
-      sky.addColorStop(0.52, "#1b4058");
-      sky.addColorStop(0.82, "#4a6671");
-      sky.addColorStop(1, "#071722");
-      target.fillStyle = sky;
-      target.fillRect(0, 0, WIDTH, HEIGHT);
-      this.drawDistantIslands(target);
-      this._layers.sky = layer;
-    }
-
-    if (!this._layers.land) {
-      const layer = makeLayer();
-      const target = layer.getContext("2d");
-      this.drawLandmass(target);
-      this.drawEnvironmentalDetails(target);
-      this._layers.land = layer;
+    if (this.powerState === "interrupted") {
+      this.powerResetProgress += dt * 10;
+      if (this.powerResetProgress >= 100) { this.powerResetProgress = 0; this.powerState = "online"; this.powerInterruptedOnce = true; }
     }
   }
 
-  drawLandmass(target = ctx) {
-    target.fillStyle = "#153c38";
-    target.beginPath();
-    target.moveTo(0, 350);
-    target.bezierCurveTo(125, 290, 265, 350, 410, 313);
-    target.bezierCurveTo(590, 270, 770, 333, 960, 286);
-    target.lineTo(960, HEIGHT);
-    target.lineTo(0, HEIGHT);
-    target.closePath();
-    target.fill();
-
-    target.fillStyle = "#47705a";
-    target.beginPath();
-    target.ellipse(520, 390, 470, 145, -0.02, 0, Math.PI * 2);
-    target.fill();
-
-    const moss = target.createLinearGradient(50, 260, 920, 500);
-    moss.addColorStop(0, "#365a48");
-    moss.addColorStop(0.5, "#668168");
-    moss.addColorStop(1, "#37584a");
-    target.fillStyle = moss;
-    target.beginPath();
-    target.ellipse(520, 405, 430, 115, -0.02, 0, Math.PI * 2);
-    target.fill();
-
-    target.fillStyle = "rgba(214, 225, 196, 0.08)";
-    target.beginPath();
-    target.ellipse(470, 360, 300, 42, -0.06, 0, Math.PI * 2);
-    target.fill();
-  }
-
-  drawStormGlow() {
-    const intensity = this.weather?.intensity ?? 0.5;
-    const glow = ctx.createRadialGradient(560, 150, 20, 560, 150, 285);
-    glow.addColorStop(0, `rgba(157, 194, 198, ${0.12 + intensity * 0.07})`);
-    glow.addColorStop(0.62, `rgba(120, 170, 185, ${0.04 + intensity * 0.04})`);
-    glow.addColorStop(1, "rgba(157, 194, 198, 0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(255, 0, 610, 360);
-
-    const haze = ctx.createLinearGradient(0, 232, 0, 342);
-    haze.addColorStop(0, "rgba(120, 160, 170, 0)");
-    haze.addColorStop(0.7, `rgba(150, 190, 195, ${0.04 + intensity * 0.05})`);
-    haze.addColorStop(1, "rgba(30, 60, 76, 0)");
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, 232, WIDTH, 110);
-
-    if (this.lightningFlash > 0) {
-      ctx.fillStyle = `rgba(190, 215, 240, ${this.lightningFlash * 0.06})`;
-      ctx.fillRect(0, 0, WIDTH, 342);
+  updateFinalStormSystems(dt) {
+    if (this.levelNumber !== 4) return;
+    const finalStorm = this.finalStorm;
+    finalStorm.surgeTimer -= dt;
+    if (finalStorm.surgeTimer <= 5 && finalStorm.surgeTimer > 0) finalStorm.surgeWarning = true;
+    if (finalStorm.surgeTimer <= 0 && !finalStorm.surgeActive) { finalStorm.surgeActive = true; finalStorm.surgeWarning = false; finalStorm.surgeDuration = 5; GameAudio?.surge?.(); }
+    if (finalStorm.surgeActive) {
+      finalStorm.surgeDuration -= dt;
+      if (finalStorm.surgeDuration <= 0) { finalStorm.surgeActive = false; finalStorm.survivedSurge = true; finalStorm.surgeTimer = 22; }
     }
   }
 
-  drawClouds() {
-    const intensity = this.weather?.intensity ?? 0.5;
-    const time = this.visualTime || 0;
-    const shadow = `rgba(7, 19, 32, ${0.5 + intensity * 0.24})`;
-    const body = `rgba(17, 36, 55, ${0.62 + intensity * 0.22})`;
-    const rim = `rgba(146, 181, 196, ${0.06 + intensity * 0.08 + this.lightningFlash * 0.12})`;
+  triggerLightningStrike(x, y, intensity) { this.lightningBolt = { x, y, timer:0.12 + intensity * 0.08 }; this.lightningFlash = 0.65; this.thunderPulse = 1; }
 
-    const clouds = [
-      { x: 20, y: 96, size: 180, speed: 8 },
-      { x: 300, y: 58, size: 150, speed: 11 },
-      { x: 590, y: 106, size: 176, speed: 6.5 },
-      { x: 880, y: 50, size: 200, speed: 9.5 },
-      { x: 1140, y: 122, size: 166, speed: 7.4 }
-    ];
-
-    const traceCloud = (x, y, size) => {
-      ctx.beginPath();
-      ctx.arc(x, y, size * 0.27, Math.PI, 0);
-      ctx.arc(x + size * 0.3, y - size * 0.12, size * 0.38, Math.PI, 0);
-      ctx.arc(x + size * 0.64, y - size * 0.02, size * 0.33, Math.PI, 0);
-      ctx.arc(x + size * 0.94, y + size * 0.03, size * 0.24, Math.PI, 0);
-      ctx.lineTo(x + size * 0.94, y + size * 0.18);
-      ctx.lineTo(x, y + size * 0.18);
-      ctx.closePath();
-    };
-
-    const span = WIDTH + 440;
-    const weatherSpeed = (this.weather?.cloudSpeed ?? 12) / 12;
-    ctx.save();
-    for (const cloud of clouds) {
-      const drift = (cloud.x + time * cloud.speed * 4 * weatherSpeed) % span;
-      const x = drift - 220;
-      ctx.fillStyle = shadow;
-      traceCloud(x, cloud.y + 7, cloud.size);
-      ctx.fill();
-      ctx.fillStyle = body;
-      traceCloud(x, cloud.y, cloud.size);
-      ctx.fill();
-      ctx.strokeStyle = rim;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(x + cloud.size * 0.3, cloud.y - cloud.size * 0.12, cloud.size * 0.38, Math.PI * 1.08, Math.PI * 1.9);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    ctx.fillStyle = "rgba(8, 23, 38, 0.32)";
-    ctx.fillRect(0, 150, WIDTH, 3);
+  drawMaterial(material) {
+    const colors = { metal:"#c98255", electrical:"#9fb1b4", mechanical:"#82cfac", energy:"#f2b95c" };
+    ctx.save(); ctx.fillStyle = colors[material.type] || "#fff"; ctx.beginPath(); ctx.arc(material.x, material.y, material.radius, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle="#fff"; ctx.stroke(); ctx.restore();
   }
-
-  drawMoon() {
-    ctx.save();
-    ctx.globalAlpha = 0.76;
-    const halo = ctx.createRadialGradient(795, 96, 18, 795, 96, 92);
-    halo.addColorStop(0, "rgba(213, 233, 224, 0.26)");
-    halo.addColorStop(1, "rgba(175, 207, 209, 0)");
-    ctx.fillStyle = halo;
-    ctx.fillRect(700, 0, 190, 190);
-
-    ctx.fillStyle = "#d8e7df";
-    ctx.shadowColor = "#afcfd1";
-    ctx.shadowBlur = 24;
-    ctx.beginPath();
-    ctx.arc(795, 96, 31, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = "#b1c7c5";
-    ctx.beginPath();
-    ctx.arc(805, 88, 7, 0, Math.PI * 2);
-    ctx.arc(782, 104, 5, 0, Math.PI * 2);
-    ctx.arc(800, 110, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  drawDistantIslands(target = ctx) {
-    target.fillStyle = "#0d2a3c";
-    target.beginPath();
-    target.moveTo(20, 290);
-    target.quadraticCurveTo(85, 228, 150, 290);
-    target.quadraticCurveTo(205, 268, 260, 305);
-    target.lineTo(260, 350);
-    target.lineTo(20, 350);
-    target.closePath();
-    target.fill();
-
-    target.fillStyle = "#113044";
-    target.beginPath();
-    target.moveTo(730, 300);
-    target.quadraticCurveTo(790, 248, 850, 300);
-    target.quadraticCurveTo(910, 278, 950, 315);
-    target.lineTo(950, 350);
-    target.lineTo(730, 350);
-    target.closePath();
-    target.fill();
-
-    target.fillStyle = "rgba(7, 20, 31, 0.7)";
-    target.fillRect(70, 270, 4, 25);
-    target.beginPath();
-    target.moveTo(72, 270);
-    target.lineTo(93, 282);
-    target.lineTo(72, 288);
-    target.closePath();
-    target.fill();
-
-    target.strokeStyle = "rgba(120, 160, 170, 0.16)";
-    target.lineWidth = 1;
-    target.beginPath();
-    target.moveTo(20, 291);
-    target.quadraticCurveTo(85, 232, 150, 291);
-    target.moveTo(730, 301);
-    target.quadraticCurveTo(790, 252, 850, 301);
-    target.stroke();
-  }
-
-  drawOcean() {
-    const intensity = this.weather?.intensity ?? 0.4;
-    const time = this.visualTime || 0;
-    const sea = ctx.createLinearGradient(0, 300, 0, HEIGHT);
-    sea.addColorStop(0, "#1a5062");
-    sea.addColorStop(0.45, "#103d4f");
-    sea.addColorStop(1, "#061320");
-    ctx.fillStyle = sea;
-    ctx.fillRect(0, 318, WIDTH, HEIGHT - 318);
-
-    // Deep swells give the surface volume without adding heavy geometry.
-    for (let band = 0; band < 3; band += 1) {
-      const baseY = 358 + band * 46;
-      const amplitude = 5 + band * 2 + intensity * 4;
-      const speed = 0.7 + band * 0.16;
-      const swell = ctx.createLinearGradient(0, baseY - 16, 0, baseY + 34);
-      swell.addColorStop(0, `rgba(96, 158, 168, ${0.1 - band * 0.02})`);
-      swell.addColorStop(1, "rgba(8, 28, 42, 0)");
-      ctx.fillStyle = swell;
-      ctx.beginPath();
-      ctx.moveTo(-30, baseY);
-      for (let x = -30; x <= WIDTH + 40; x += 26) {
-        const y = baseY
-          + Math.sin(x * 0.017 + time * speed + band) * amplitude
-          + Math.sin(x * 0.006 - time * speed * 0.6) * amplitude * 0.55;
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(WIDTH + 40, HEIGHT);
-      ctx.lineTo(-30, HEIGHT);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Moon shimmer.
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    for (let index = 0; index < 9; index += 1) {
-      const y = 328 + index * 18;
-      const wobble = Math.sin(time * 1.25 + index * 0.9) * 12;
-      const width = Math.max(8, 52 - index * 4 + Math.sin(time * 1.8 + index) * 8);
-      ctx.fillStyle = `rgba(206, 226, 220, ${0.12 - index * 0.009})`;
-      ctx.fillRect(795 + wobble - width / 2, y, width, 1.4);
-    }
-    ctx.restore();
-
-    // Drifting wave crests.
-    ctx.lineWidth = 1.7;
-    for (let row = 0; row < 9; row += 1) {
-      const y = 332 + row * 18;
-      const amplitude = 2.4 + intensity * 4 + row * 0.15;
-      const alpha = Math.max(0.04, 0.26 - row * 0.02) * (0.7 + intensity * 0.55);
-      ctx.strokeStyle = `rgba(158, 202, 206, ${alpha})`;
-      ctx.beginPath();
-      for (let x = -24; x < WIDTH + 30; x += 28) {
-        const wave = Math.sin(
-          x * 0.033 + time * (1.1 + row * 0.07 + intensity) + row * 1.3
-        ) * amplitude;
-        if (x === -24) ctx.moveTo(x, y + wave);
-        else ctx.quadraticCurveTo(x - 14, y - amplitude * 0.7 + wave, x, y + wave);
-      }
-      ctx.stroke();
-    }
-
-    // Sparse whitecaps keep the water lively but stay out of the gameplay layer.
-    for (let index = 0; index < 6; index += 1) {
-      const travel = (time * (11 + index * 2.4) + index * 173) % (WIDTH + 160);
-      const x = travel - 80;
-      const y = 366 + (index % 4) * 27 + Math.sin(time * 1.4 + index) * 3;
-      const width = 14 + (index % 3) * 9;
-      ctx.strokeStyle = `rgba(210, 235, 232, ${0.12 + intensity * 0.16})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(x - width, y);
-      ctx.quadraticCurveTo(x, y - 4, x + width, y);
-      ctx.stroke();
-    }
-  }
-
-  drawShore() {
-    const time = this.visualTime || 0;
-    const intensity = this.weather?.intensity ?? 0.4;
-    ctx.save();
-    ctx.strokeStyle = `rgba(188, 216, 207, ${0.38 + intensity * 0.2})`;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.ellipse(520, 405, 450, 128, -0.02, 0, Math.PI * 2);
-    ctx.stroke();
-
-    for (let ring = 0; ring < 5; ring += 1) {
-      const pulse = Math.sin(time * (1.1 + ring * 0.16) - ring * 0.9);
-      ctx.strokeStyle = `rgba(91, 177, 178, ${0.2 - ring * 0.026})`;
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.ellipse(
-        520,
-        405,
-        452 + ring * 15 + pulse * 5,
-        130 + ring * 12 + pulse * 3,
-        -0.02,
-        0,
-        Math.PI * 2
-      );
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = `rgba(224, 240, 232, ${0.16 + Math.sin(time * 1.6) * 0.05})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(520, 405, 462 + Math.sin(time * 0.9) * 4, 138, -0.02, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  drawEnvironmentalDetails(target = ctx) {
-    const rocks = [[95, 365, 22], [205, 330, 16], [275, 455, 19], [635, 455, 24], [885, 390, 18], [745, 295, 14]];
-    for (const [x, y, r] of rocks) {
-      target.fillStyle = "rgba(10, 28, 31, 0.35)";
-      target.beginPath();
-      target.ellipse(x + r * 0.18, y + r * 0.62, r * 0.95, r * 0.32, 0, 0, Math.PI * 2);
-      target.fill();
-
-      target.fillStyle = "#23383a";
-      target.beginPath();
-      target.moveTo(x - r, y + r * 0.5);
-      target.lineTo(x - r * 0.55, y - r * 0.65);
-      target.lineTo(x + r * 0.45, y - r);
-      target.lineTo(x + r, y + r * 0.2);
-      target.lineTo(x + r * 0.25, y + r * 0.65);
-      target.closePath();
-      target.fill();
-      target.fillStyle = "rgba(174, 190, 169, 0.32)";
-      target.beginPath();
-      target.moveTo(x - r * 0.5, y - r * 0.5);
-      target.lineTo(x + r * 0.35, y - r * 0.75);
-      target.lineTo(x - r * 0.05, y - r * 0.15);
-      target.closePath();
-      target.fill();
-    }
-
-    const grass = [[150, 400], [230, 280], [360, 310], [575, 300], [690, 390], [830, 440]];
-    for (const [x, y] of grass) {
-      target.strokeStyle = "rgba(120, 145, 106, 0.9)";
-      target.lineWidth = 3;
-      for (let i = -2; i <= 2; i++) {
-        target.beginPath();
-        target.moveTo(x, y + 8);
-        target.quadraticCurveTo(x + i * 5, y - 8, x + i * 7, y - 17);
-        target.stroke();
-      }
-    }
-  }
-
-  drawRain() {
-    const intensity = this.weather?.intensity ?? 0.4;
-    const count = Math.min(this.activeRainCount || 0, this.rainDrops?.length || 0);
-    if (count > 0) {
-      const wind = this.weather?.wind ?? 20;
-      const alpha = 0.1 + intensity * 0.18;
-      const baseLength = 0.7 + intensity * 0.65;
-
-      const drawLayer = (near) => {
-        ctx.beginPath();
-        for (let index = 0; index < count; index += 1) {
-          const drop = this.rainDrops[index];
-          if ((drop.depth > 0.85) !== near) continue;
-          const length = drop.length * baseLength * (near ? 1.2 : 0.85);
-          const slant = wind * 0.0062 * drop.depth * length;
-          ctx.moveTo(drop.x, drop.y);
-          ctx.lineTo(drop.x - slant, drop.y + length);
-        }
-        ctx.strokeStyle = `rgba(189, 219, 226, ${near ? alpha + 0.05 : alpha * 0.6})`;
-        ctx.lineWidth = near ? 1.15 + intensity * 0.55 : 0.7 + intensity * 0.3;
-        ctx.stroke();
-      };
-
-      ctx.save();
-      ctx.lineCap = "round";
-      drawLayer(false);
-      drawLayer(true);
-      ctx.restore();
-    }
-
-    if (this.thunderPulse > 0) {
-      ctx.fillStyle = `rgba(120, 155, 174, ${this.thunderPulse * 0.035})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    }
-
-    if (this.lightningFlash > 0) {
-      ctx.fillStyle = `rgba(220, 235, 255, ${this.lightningFlash * 0.2})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    }
-
-    this.drawLightning();
-  }
-
-  drawLightning() {
-    const bolt = this.lightningBolt;
-    if (!bolt) return;
-    const fade = Math.max(0, bolt.timer / bolt.life);
-    const flicker = fade * (0.72 + Math.random() * 0.28);
-
-    const trace = (points, width, color, blur = 0) => {
-      if (!points || points.length < 2) return;
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let index = 1; index < points.length; index += 1) {
-        ctx.lineTo(points[index].x, points[index].y);
-      }
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.shadowColor = blur ? "#dcecff" : "transparent";
-      ctx.shadowBlur = blur;
-      ctx.stroke();
-    };
-
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = flicker;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    for (const branch of bolt.branches) {
-      trace(branch, 1.5, "rgba(196, 224, 255, 0.72)", 5);
-    }
-    trace(bolt.points, 5, `rgba(180, 216, 255, ${0.22 + bolt.intensity * 0.2})`, 18);
-    trace(bolt.points, 2.6, "#eaf4ff", 12);
-    trace(bolt.points, 1.1, "#ffffff", 0);
-
-    if (bolt.impact) {
-      const radius = 42 + bolt.intensity * 42;
-      const glow = ctx.createRadialGradient(bolt.impact.x, bolt.impact.y, 0, bolt.impact.x, bolt.impact.y, radius);
-      glow.addColorStop(0, `rgba(226, 241, 255, ${0.3 * fade})`);
-      glow.addColorStop(1, "rgba(180, 214, 255, 0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(bolt.impact.x, bolt.impact.y, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.restore();
-  }
-
-  drawParticles() {
-    const particles = this.particles;
-    if (!particles || particles.length === 0) return;
-
-    const drawPass = (glow) => {
-      for (const particle of particles) {
-        const isGlow = particle.kind === "spark" || particle.kind === "ember";
-        if (isGlow !== glow) continue;
-        const ratio = Math.max(0, Math.min(1, particle.life / particle.maxLife));
-        ctx.globalAlpha = particle.kind === "dust" ? ratio * 0.42 : ratio;
-        ctx.fillStyle = particle.color;
-        ctx.strokeStyle = particle.color;
-
-        if (particle.kind === "spark") {
-          const speed = Math.hypot(particle.vx, particle.vy) || 1;
-          const length = Math.min(9, 2 + speed * 0.035);
-          const nx = particle.vx / speed;
-          const ny = particle.vy / speed;
-          ctx.lineWidth = Math.max(0.6, particle.size * 0.6);
-          ctx.beginPath();
-          ctx.moveTo(particle.x - nx * length, particle.y - ny * length);
-          ctx.lineTo(particle.x, particle.y);
-          ctx.stroke();
-        } else if (particle.kind === "splash") {
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(particle.x, particle.y);
-          ctx.lineTo(particle.x - particle.vx * 0.018, particle.y - Math.abs(particle.vy) * 0.025);
-          ctx.stroke();
-        } else if (particle.kind === "ember") {
-          ctx.beginPath();
-          ctx.arc(particle.x, particle.y, Math.max(0.4, particle.size * (0.45 + ratio * 0.7)), 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(particle.x, particle.y, Math.max(0.5, particle.size * (1.4 - ratio * 0.4)), 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    };
-
-    ctx.save();
-    drawPass(false);
-    ctx.globalCompositeOperation = "lighter";
-    drawPass(true);
-    ctx.restore();
-  }
-
-  drawLighthouse() {
-    const x = this.lighthouse.x;
-    const y = this.lighthouse.y;
-
-    ctx.save();
-
-    ctx.fillStyle = "rgba(4, 14, 20, 0.32)";
-    ctx.beginPath();
-    ctx.ellipse(x + 4, y + 79, 72, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#26383a";
-    ctx.beginPath();
-    ctx.moveTo(x - 53, y + 76);
-    ctx.lineTo(x - 43, y + 55);
-    ctx.lineTo(x + 43, y + 55);
-    ctx.lineTo(x + 53, y + 76);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#13272b";
-    ctx.beginPath();
-    ctx.moveTo(x - 43, y + 72);
-    ctx.lineTo(x - 29, y - 34);
-    ctx.lineTo(x + 29, y - 34);
-    ctx.lineTo(x + 43, y + 72);
-    ctx.closePath();
-    ctx.fill();
-
-    const tower = ctx.createLinearGradient(x - 30, 0, x + 30, 0);
-    tower.addColorStop(0, "#bfc3b3");
-    tower.addColorStop(0.35, "#eee9d1");
-    tower.addColorStop(0.7, "#d8d2ba");
-    tower.addColorStop(1, "#999f96");
-    ctx.fillStyle = tower;
-    ctx.beginPath();
-    ctx.moveTo(x - 31, y + 68);
-    ctx.lineTo(x - 22, y - 26);
-    ctx.lineTo(x + 22, y - 26);
-    ctx.lineTo(x + 31, y + 68);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#a34f43";
-    ctx.fillRect(x - 24, y + 14, 48, 20);
-    ctx.fillStyle = "#c86a56";
-    ctx.fillRect(x - 23, y + 15, 46, 5);
-
-    ctx.fillStyle = "#172f35";
-    ctx.beginPath();
-    ctx.roundRect(x - 8, y + 41, 16, 27, 8);
-    ctx.fill();
-
-    const towerReady =
-      this.components.generator.active &&
-      this.components.mechanism.active &&
-      this.components.panel.active;
-    let towerWarmth = towerReady ? 1 : 0.3;
-    if (this.levelNumber === 3 && this.powerState === "interrupted") {
-      towerWarmth *= 0.3 + Math.abs(Math.sin(this.visualTime * 14)) * 0.7;
-    } else if (this.levelNumber === 3 && this.powerState === "warning") {
-      towerWarmth *= 0.6 + Math.abs(Math.sin(this.visualTime * 6)) * 0.4;
-    }
-
-    ctx.fillStyle = `rgba(255, 208, 119, ${0.14 + towerWarmth * 0.3})`;
-    ctx.fillRect(x - 4, y + 46, 8, 12);
-    for (const [windowX, windowY] of [[x - 14, y + 33], [x + 14, y + 33], [x - 14, y - 9], [x + 14, y - 9]]) {
-      ctx.fillStyle = `rgba(255, 212, 132, ${0.05 + towerWarmth * 0.28})`;
-      ctx.fillRect(windowX - 2.5, windowY, 5, 8);
-    }
-
-    ctx.fillStyle = "#5d7976";
-    ctx.beginPath();
-    ctx.arc(x, y - 6, 7, Math.PI, 0);
-    ctx.lineTo(x + 7, y + 8);
-    ctx.lineTo(x - 7, y + 8);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#1a3035";
-    ctx.fillRect(x - 34, y - 38, 68, 9);
-    ctx.fillStyle = "#d2cfbb";
-    ctx.fillRect(x - 31, y - 42, 62, 5);
-
-    ctx.fillStyle = "#21373a";
-    ctx.fillRect(x - 24, y - 66, 48, 28);
-    ctx.fillStyle = "#7a3e38";
-    ctx.fillRect(x - 27, y - 69, 54, 7);
-
-    const glass = ctx.createLinearGradient(x - 18, y - 59, x + 18, y - 43);
-    glass.addColorStop(0, `rgba(255, 236, 178, ${0.14 + towerWarmth * 0.34})`);
-    glass.addColorStop(1, `rgba(214, 210, 160, ${0.08 + towerWarmth * 0.22})`);
-    ctx.fillStyle = glass;
-    ctx.fillRect(x - 18, y - 59, 36, 16);
-
-    const lampX = x + Math.cos(this.lighthouseSpin * 2) * 9;
-    const lampRadius = 3.2 + Math.sin(this.lighthouseSpin * 3) * 0.8;
-    ctx.shadowColor = "rgba(255, 224, 145, 0.9)";
-    ctx.shadowBlur = towerReady ? 24 : 8;
-    ctx.fillStyle = towerReady ? WARM_LIGHT : "#c8bd86";
-    ctx.beginPath();
-    ctx.arc(lampX, y - 51, lampRadius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + towerWarmth * 0.45})`;
-    ctx.beginPath();
-    ctx.arc(lampX, y - 51, lampRadius * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    ctx.strokeStyle = "#20383b";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(x - 18, y - 59,  36, 16);
-    ctx.beginPath();
-    ctx.moveTo(x, y - 59);
-    ctx.lineTo(x, y - 43);
-    ctx.moveTo(x - 18, y - 51);
-    ctx.lineTo(x + 18, y - 51);
-    ctx.stroke();
-
-    ctx.fillStyle = "#17282d";
-    ctx.beginPath();
-    ctx.moveTo(x - 38, y - 68);
-    ctx.lineTo(x, y - 98);
-    ctx.lineTo(x + 38, y - 68);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#8e4039";
-    ctx.fillRect(x - 7, y - 91, 14, 24);
-
-    ctx.fillStyle = "#c65d4c";
-    ctx.beginPath();
-    ctx.moveTo(x - 10, y - 91);
-    ctx.lineTo(x, y - 112);
-    ctx.lineTo(x + 10, y - 91);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#d8cfaf";
-    ctx.fillRect(x - 48, y + 70, 96, 8);
-    ctx.restore();
-  }
-
-  drawLighthouseIllumination() {
-    const x = this.lighthouse.x;
-    const y = this.lighthouse.y - 51;
-    const ready =
-      this.components.generator.active &&
-      this.components.mechanism.active &&
-      this.components.panel.active;
-    const operational = Boolean(this.operational);
-    if (!ready && !operational && this.activationFx.lighthouse <= 0) return;
-
-    let strength = operational ? 1 : ready ? 0.42 : 0;
-    if (this.levelNumber === 3 && this.powerState === "interrupted") {
-      strength *= 0.3 + Math.abs(Math.sin(this.visualTime * 14)) * 0.7;
-    } else if (this.levelNumber === 3 && this.powerState === "warning") {
-      strength *= 0.6 + Math.abs(Math.sin(this.visualTime * 6)) * 0.4;
-    }
-    const activation = this.activationFx.lighthouse || 0;
-    strength = Math.min(1.2, strength + activation * 0.55);
-    if (strength <= 0.02) return;
-
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-
-    const pool = ctx.createRadialGradient(x, this.lighthouse.y + 48, 4, x, this.lighthouse.y + 48, 130);
-    pool.addColorStop(0, `rgba(255, 226, 150, ${0.12 * strength})`);
-    pool.addColorStop(1, "rgba(255, 226, 150, 0)");
-    ctx.fillStyle = pool;
-    ctx.beginPath();
-    ctx.ellipse(x, this.lighthouse.y + 48, 130, 32, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    const halo = ctx.createRadialGradient(x, y, 3, x, y, 78);
-    halo.addColorStop(0, `rgba(255, 241, 184, ${0.34 * strength})`);
-    halo.addColorStop(0.5, `rgba(255, 225, 145, ${0.14 * strength})`);
-    halo.addColorStop(1, "rgba(255, 225, 145, 0)");
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(x, y, 78, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (operational) {
-      for (const offset of [0, Math.PI]) {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(this.lighthouseSpin + offset);
-        const beam = ctx.createLinearGradient(0, 0, 520, 0);
-        beam.addColorStop(0, `rgba(255, 238, 170, ${0.26 * strength})`);
-        beam.addColorStop(0.6, `rgba(255, 238, 170, ${0.12 * strength})`);
-        beam.addColorStop(1, "rgba(255, 238, 170, 0)");
-        ctx.fillStyle = beam;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(520, -72);
-        ctx.lineTo(520, 72);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    if (activation > 0) {
-      const progress = 1 - activation / 1.5;
-      ctx.strokeStyle = `rgba(255, 235, 170, ${activation * 0.45})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(x, y, 24 + progress * 125, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    if (operational && this.levelNumber === 2) {
-      ctx.strokeStyle = "rgba(166, 225, 232, 0.55)";
-      ctx.lineWidth = 3;
-      for (let ring = 0; ring < 3; ring += 1) {
-        const start = this.visualTime * (1.1 + ring * 0.18);
-        ctx.beginPath();
-        ctx.arc(x, y, 54 + ring * 18 + Math.sin(this.visualTime * 3 + ring) * 5, start, start + 1.1);
-        ctx.stroke();
-      }
-      for (let spark = 0; spark < 10; spark += 1) {
-        const angle = spark * Math.PI / 5 + this.visualTime * 1.6;
-        const radius = 72 + (spark % 3) * 13;
-        ctx.fillStyle = spark % 2 ? "#fff1a3" : "#8ed4dc";
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    ctx.restore();
-  }
-
-  drawComponentStations() {
-    const stations = [
-      { key: "generator", type: "generator" },
-      { key: "mechanism", type: "mechanism" },
-      { key: "panel", type: "panel" }
-    ];
-    const time = this.visualTime || 0;
-
-    for (const station of stations) {
-      const component = this.components[station.key];
-      const nearby = this.activeComponent === station.key;
-      const repairing = this.repairFx.active && this.repairFx.key === station.key;
-      const activation = this.activationFx[station.key] || 0;
-      const shake = repairing ? Math.sin(time * 38) * 1.1 : 0;
-
-      ctx.save();
-      ctx.translate(component.x + shake, component.y + (repairing ? Math.sin(time * 31) * 0.7 : 0));
-
-      ctx.fillStyle = "rgba(4, 14, 20, 0.24)";
-      ctx.beginPath();
-      ctx.ellipse(0, 27, 32, 8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (activation > 0) {
-        const progress = 1 - activation / 1.25;
-        ctx.strokeStyle = `rgba(255, 235, 170, ${Math.max(0, activation) * 0.55})`;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 22 + progress * 78, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      if (component.repaired) {
-        const idlePulse = 0.28 + Math.sin(time * 2.4 + station.key.length) * 0.1;
-        ctx.strokeStyle = `rgba(180, 234, 196, ${idlePulse})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(0, 0, component.radius + 5, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = nearby ? "rgba(255, 224, 143, 0.94)" : "rgba(166, 202, 198, 0.34)";
-      ctx.lineWidth = nearby ? 3 : 2;
-      ctx.setLineDash([7, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, component.radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      if (nearby && repairing) {
-        ctx.strokeStyle = "rgba(255, 235, 170, 0.7)";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(0, 0, component.radius - 5, time * 4, time * 4 + 1.1);
-        ctx.stroke();
-      }
-
-      if (station.type === "generator") {
-        const body = ctx.createLinearGradient(-24, -18, 24, 18);
-        body.addColorStop(0, component.repaired ? "#5c9275" : "#5b4f51");
-        body.addColorStop(1, component.repaired ? "#376c55" : "#3c3235");
-        ctx.fillStyle = body;
-        ctx.beginPath();
-        ctx.roundRect(-24, -18, 48, 36, 5);
-        ctx.fill();
-
-        ctx.fillStyle = component.repaired ? "#76c997" : "#7a6662";
-        ctx.beginPath();
-        ctx.arc(-8, 0, 8, 0, Math.PI * 2);
-        ctx.arc(10, 0, 8, 0, Math.PI * 2);
-        ctx.fill();
-
-        const rotorAngle = time * (component.repaired ? (activation > 0 ? 18 : 7) : 0);
-        ctx.strokeStyle = component.repaired ? "#204c3b" : "#2a2426";
-        ctx.lineWidth = 2;
-        for (const rotorX of [-8, 10]) {
-          ctx.beginPath();
-          for (let spoke = 0; spoke < 3; spoke += 1) {
-            const angle = rotorAngle + spoke * Math.PI * 2 / 3;
-            ctx.moveTo(rotorX, 0);
-            ctx.lineTo(rotorX + Math.cos(angle) * 6, Math.sin(angle) * 6);
-          }
-          ctx.stroke();
-        }
-
-        if (component.repaired || activation > 0) {
-          ctx.save();
-          ctx.globalCompositeOperation = "lighter";
-          ctx.strokeStyle = `rgba(164, 238, 194, ${0.24 + activation * 0.4})`;
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(-14, -15);
-          for (let step = 1; step <= 5; step += 1) {
-            const t = step / 5;
-            ctx.lineTo(-14 + t * 28, -15 + Math.sin(time * 22 + step * 2.4) * 5);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-      } else if (station.type === "mechanism") {
-        const gearAngle = time * (component.repaired ? (activation > 0 ? 8 : 2.1) : 0.15);
-        ctx.save();
-        ctx.rotate(gearAngle);
-        ctx.fillStyle = component.repaired ? "#d9c66f" : "#596268";
-        ctx.beginPath();
-        for (let tooth = 0; tooth < 10; tooth += 1) {
-          const angle = tooth * Math.PI / 5;
-          const inner = 15;
-          const outer = 20;
-          ctx.lineTo(Math.cos(angle - 0.12) * inner, Math.sin(angle - 0.12) * inner);
-          ctx.lineTo(Math.cos(angle) * outer, Math.sin(angle) * outer);
-          ctx.lineTo(Math.cos(angle + 0.12) * inner, Math.sin(angle + 0.12) * inner);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = component.repaired ? "#8f7f3f" : "#3b4449";
-        ctx.beginPath();
-        ctx.arc(0, 0, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = component.repaired ? "#fff2a6" : "#788288";
-        ctx.beginPath();
-        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        ctx.strokeStyle = component.repaired ? "rgba(255, 242, 166, 0.6)" : "rgba(38, 56, 61, 0.8)";
-        ctx.lineWidth = 2;
-        for (let spoke = 0; spoke < 3; spoke += 1) {
-          const angle = gearAngle + spoke * Math.PI * 2 / 3;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(angle) * 8, Math.sin(angle) * 8);
-          ctx.lineTo(Math.cos(angle) * 15, Math.sin(angle) * 15);
-          ctx.stroke();
-        }
-      } else {
-        const body = ctx.createLinearGradient(-22, -20, 22, 20);
-        body.addColorStop(0, component.repaired ? "#4b8a70" : "#565c60");
-        body.addColorStop(1, component.repaired ? "#2f6550" : "#3b4043");
-        ctx.fillStyle = body;
-        ctx.beginPath();
-        ctx.roundRect(-22, -20, 44, 40, 4);
-        ctx.fill();
-
-        ctx.fillStyle = component.repaired ? "#86df9c" : "#777d78";
-        ctx.fillRect(-14, -12, 28, 8);
-        if (component.repaired) {
-          ctx.save();
-          ctx.globalCompositeOperation = "lighter";
-          ctx.strokeStyle = "rgba(168, 246, 194, 0.6)";
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          for (let point = 0; point < 12; point += 1) {
-            const px = -13 + point * 2.3;
-            const py = -8 + Math.sin(time * 7 + point * 0.8) * 2.4;
-            if (point === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        for (let index = 0; index < 5; index += 1) {
-          const lightOn = component.repaired
-            ? (Math.sin(time * 4 + index * 1.3) > -0.35)
-            : index % 2 === 0;
-          ctx.fillStyle = component.repaired
-            ? (lightOn ? "#b8efc1" : "#4d7a5b")
-            : "#b15e54";
-          ctx.beginPath();
-          ctx.arc(-8 + index * 4.2, 9, 1.8, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      if (!component.repaired) {
-        const progressPulse = repairing ? 0.85 + Math.sin(time * 12) * 0.15 : 0.72;
-        ctx.strokeStyle = `rgba(60, 48, 36, ${progressPulse})`;
-        ctx.lineWidth = 6;
-        ctx.beginPath();
-        ctx.arc(0, component.radius + 12, 17, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(229, 182, 109, ${progressPulse})`;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(0, component.radius + 12, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * component.progress / 100);
-        ctx.stroke();
-      }
-
-      ctx.restore();
-    }
-  }
-
-  drawHazards() {
-    const h = this.hazards;
-
-    ctx.save();
-
-    // Flying debris
-    for (const piece of h.debris.pieces) {
-      ctx.save();
-      ctx.translate(piece.x, piece.y);
-      ctx.rotate(piece.rotation + this.elapsed * 3);
-      ctx.fillStyle = "#b48d67";
-      ctx.strokeStyle = "#e2c7a1";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-piece.radius, -piece.radius * 0.5);
-      ctx.lineTo(piece.radius * 0.7, -piece.radius);
-      ctx.lineTo(piece.radius, piece.radius * 0.6);
-      ctx.lineTo(-piece.radius * 0.4, piece.radius);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Wind zone warnings
-    for (const zone of h.wind.zones) {
-      ctx.save();
-      ctx.globalAlpha = 0.55;
-      ctx.strokeStyle = "rgba(205, 236, 238, 0.75)";
-      ctx.fillStyle = "rgba(151, 201,207, 0.09)";
-      ctx.setLineDash([10, 8]);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(zone.x, zone.y, zone.width / 2, zone.height / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      for (let i = -2; i <= 2; i++) {
-        const y = zone.y + i * 16;
-        ctx.beginPath();
-        ctx.moveTo(zone.x - 48, y);
-        ctx.quadraticCurveTo(zone.x -  20, y -  8, zone.x + 32, y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Ocean edge wave warning
-    ctx.save();
-    const oceanWidth = h.ocean.edgeWidth;
-    const leftDanger = h.ocean.phase === "danger" && h.ocean.side === "left";
-    const rightDanger = h.ocean.phase === "danger" && h.ocean.side === "right";
-    ctx.fillStyle = leftDanger ? "rgba(238, 169, 91, 0.38)" : "rgba(119, 190, 198, 0.10)";
-    ctx.fillRect(0, 320, oceanWidth, HEIGHT - 320);
-    ctx.fillStyle = rightDanger ? "rgba(238, 169, 91, 0.38)" : "rgba(119, 190, 198, 0.10)";
-    ctx.fillRect(WIDTH - oceanWidth, 320, oceanWidth, HEIGHT - 320);
-    ctx.strokeStyle = leftDanger || rightDanger ? "#ffbc66" : "rgba(185, 224, 224, 0.45)";
-    ctx.lineWidth = leftDanger || rightDanger ? 5 : 2;
-    ctx.setLineDash([8, 7]);
-    ctx.beginPath();
-    ctx.moveTo(leftDanger ? oceanWidth : oceanWidth, 320);
-    ctx.lineTo(leftDanger ? oceanWidth : oceanWidth, HEIGHT);
-    ctx.moveTo(rightDanger ? WIDTH - oceanWidth : WIDTH - oceanWidth, 320);
-    ctx.lineTo(rightDanger ? WIDTH - oceanWidth : WIDTH - oceanWidth, HEIGHT);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // Lightning warning then danger circle
-    const lightning = h.lightning;
-    ctx.save();
-    ctx.translate(lightning.x, lightning.y);
-    ctx.strokeStyle = lightning.phase === "danger" ? "#fff1a3" : "#e9a95f";
-    ctx.fillStyle = lightning.phase === "danger"
-      ? `rgba(255, 238, 143, ${0.12 + lightning.pulse * 0.22})`
-      : "rgba(233, 169, 95, 0.10)";
-    ctx.lineWidth = lightning.phase === "danger" ? 5 : 3;
-    ctx.setLineDash(lightning.phase === "warning" ? [8, 6] : []);
-    ctx.beginPath();
-    ctx.arc(0, 0, lightning.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = lightning.phase === "danger" ? "#fff4bd" : "#f1b66f";
-    ctx.font = "700 18px Trebuchet MS";
-    ctx.textAlign = "center";
-    ctx.fillText("!", 0, 7);
-    ctx.restore();
-
-    ctx.restore();
-  }
+  drawCollectionEffects() { ctx.save(); for (const effect of this.collectionEffects) { ctx.globalAlpha=Math.max(0,effect.timer/.75);ctx.fillStyle="#ffe9a8";ctx.beginPath();ctx.arc(effect.x,effect.y-(.75-effect.timer)*30,4,0,Math.PI*2);ctx.fill(); } ctx.restore(); }
+  drawFogling(fog) { ctx.save();ctx.fillStyle="rgba(178,205,203,.58)";ctx.beginPath();ctx.arc(fog.x,fog.y,fog.radius,0,Math.PI*2);ctx.fill();ctx.restore(); }
+  drawKeeper() { const p=this.player;ctx.save();ctx.translate(p.x,p.y);ctx.fillStyle=p.damageFlash>0?"#f4b09a":"#d8e5dc";ctx.beginPath();ctx.arc(0,0,p.radius,0,Math.PI*2);ctx.fill();ctx.restore(); }
+  drawVictoryEffects() {}
 }
 
 const game = new LighthouseGame();
+window.GameState = GameState;
+window.game = game;
 new Input();
 
 window.addEventListener("DOMContentLoaded", () => {
