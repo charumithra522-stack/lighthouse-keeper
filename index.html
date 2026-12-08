@@ -73,7 +73,197 @@
       Your browser does not support HTML5 Canvas.
     </canvas>
 
-    <section id="levelSelect" class="level-select" aria-label="Level selection">
+    <section id="mainMenu" class="main-menu" aria-label="Main menu" aria-hidden="true">
+      <div class="menu-atmosphere" aria-hidden="true">
+        <span class="menu-beam"></span>
+        <span class="menu-starfield"></span>
+        <span class="menu-horizon"></span>
+      </div>
+
+      <div class="main-menu-content">
+        <div class="menu-brand">
+          <span class="menu-kicker">A STORM-SWEPT TALE</span>
+          <h1 class="menu-title">Lighthouse<br><span>Keeper</span></h1>
+          <p class="menu-tagline">The storm is rising. Keep the light alive.</p>
+
+          <div class="menu-progress-card">
+            <div class="menu-progress-heading">
+              <span>CAMPAIGN PROGRESS</span>
+              <strong id="mainMenuProgressLabel">0%</strong>
+            </div>
+            <p id="mainMenuStatus">1 of 4 missions unlocked</p>
+            <div id="mainMenuProgressTrack" class="menu-progress-track" role="progressbar" aria-label="Campaign completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="mainMenuProgressBar"></span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="menu-actions" aria-label="Main menu actions">
+          <button class="menu-button menu-button-primary" type="button" data-menu-action="play">
+            <span class="menu-button-icon" aria-hidden="true">▶</span>
+            <span class="menu-button-copy"><strong>Play</strong><small id="playButtonHint">Continue campaign</small></span>
+            <span class="menu-button-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="menu-button" type="button" data-menu-action="levels">
+            <span class="menu-button-icon" aria-hidden="true">▦</span>
+            <span class="menu-button-copy"><strong>Select Level</strong><small>Choose any unlocked mission</small></span>
+            <span class="menu-button-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="menu-button" type="button" data-menu-action="howto">
+            <span class="menu-button-icon" aria-hidden="true">?</span>
+            <span class="menu-button-copy"><strong>How to Play</strong><small>Controls, hazards and mission flow</small></span>
+            <span class="menu-button-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="menu-button" type="button" data-menu-action="settings">
+            <span class="menu-button-icon" aria-hidden="true">⚙</span>
+            <span class="menu-button-copy"><strong>Settings</strong><small>Sound, motion and interface hints</small></span>
+            <span class="menu-button-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="menu-button menu-button-quiet" type="button" data-menu-action="exit">
+            <span class="menu-button-icon" aria-hidden="true">⏻</span>
+            <span class="menu-button-copy"><strong>Exit Game</strong><small>Close the game where supported</small></span>
+            <span class="menu-button-arrow" aria-hidden="true">→</span>
+          </button>
+        </nav>
+      </div>
+
+      <footer class="menu-footer">
+        <span>WASD / Arrows to move&nbsp;&nbsp;·&nbsp;&nbsp;E to repair&nbsp;&nbsp;·&nbsp;&nbsp;Space for beacon</span>
+        <span id="mainMenuExitNote">Lighthouse Keeper · v1.0</span>
+      </footer>
+    </section>
+
+    <section id="pauseMenu" class="screen-overlay pause-screen" aria-label="Pause menu" aria-hidden="true">
+      <div class="menu-panel pause-panel">
+        <span class="menu-kicker">MISSION PAUSED</span>
+        <h1>Take a breath</h1>
+        <p id="pauseSummary" class="menu-copy">The sea waits in silence.</p>
+        <div class="menu-stack">
+          <button id="resumeButton" class="menu-button menu-button-primary" type="button">
+            <span class="menu-button-icon" aria-hidden="true">▶</span>
+            <span class="menu-button-copy"><strong>Resume Mission</strong><small>Return to the island</small></span>
+          </button>
+          <button id="pauseRestartButton" class="menu-button" type="button">
+            <span class="menu-button-icon" aria-hidden="true">↻</span>
+            <span class="menu-button-copy"><strong>Restart Mission</strong><small>Begin this mission again</small></span>
+          </button>
+          <button id="pauseSettingsButton" class="menu-button" type="button">
+            <span class="menu-button-icon" aria-hidden="true">⚙</span>
+            <span class="menu-button-copy"><strong>Settings</strong><small>Adjust sound and motion</small></span>
+          </button>
+          <button id="pauseMainMenuButton" class="menu-button menu-button-quiet" type="button">
+            <span class="menu-button-icon" aria-hidden="true">⌂</span>
+            <span class="menu-button-copy"><strong>Main Menu</strong><small>Abandon this run</small></span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="gameOverScreen" class="screen-overlay game-over-screen" aria-label="Game over" aria-hidden="true">
+      <div class="menu-panel game-over-panel">
+        <span class="menu-kicker danger">MISSION FAILED</span>
+        <h1 id="gameOverTitle">The Light Went Dark</h1>
+        <p id="gameOverSummary" class="menu-copy"></p>
+        <div class="result-stats" aria-label="Mission result">
+          <div><span>SCORE</span><strong id="gameOverScore">0</strong></div>
+          <div><span>HEALTH</span><strong id="gameOverHealth">0</strong></div>
+          <div><span>TIME LEFT</span><strong id="gameOverTime">00:00</strong></div>
+        </div>
+        <div class="menu-stack">
+          <button id="gameOverRetryButton" class="menu-button menu-button-primary" type="button">
+            <span class="menu-button-icon" aria-hidden="true">↻</span>
+            <span class="menu-button-copy"><strong>Retry Mission</strong><small>Try again from the start</small></span>
+          </button>
+          <button id="gameOverMissionsButton" class="menu-button" type="button">
+            <span class="menu-button-icon" aria-hidden="true">▦</span>
+            <span class="menu-button-copy"><strong>Select Mission</strong><small>Choose a different mission</small></span>
+          </button>
+          <button id="gameOverMainMenuButton" class="menu-button menu-button-quiet" type="button">
+            <span class="menu-button-icon" aria-hidden="true">⌂</span>
+            <span class="menu-button-copy"><strong>Main Menu</strong><small>Return to the title screen</small></span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="settingsScreen" class="screen-overlay settings-screen" aria-label="Settings" aria-hidden="true">
+      <div class="menu-panel settings-panel">
+        <span class="menu-kicker">SETTINGS</span>
+        <h1>Preferences</h1>
+        <p class="menu-copy">Tune the experience without leaving the lighthouse.</p>
+
+        <div class="settings-list">
+          <div class="setting-row">
+            <div>
+              <strong>Sound effects</strong>
+              <small>Collection tones and interface audio cues.</small>
+            </div>
+            <button id="settingsSoundToggle" class="toggle-button" type="button" aria-pressed="true">On</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Reduced motion</strong>
+              <small>Minimise menu animation and atmospheric movement.</small>
+            </div>
+            <button id="settingsMotionToggle" class="toggle-button" type="button" aria-pressed="false">Off</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Control hints</strong>
+              <small>Show keyboard reminders in the gameplay HUD.</small>
+            </div>
+            <button id="settingsHintsToggle" class="toggle-button" type="button" aria-pressed="true">On</button>
+          </div>
+        </div>
+
+        <div class="menu-stack menu-stack-row">
+          <button id="settingsBackButton" class="menu-button menu-button-primary" type="button">Back</button>
+          <button id="settingsMainMenuButton" class="menu-button" type="button">Main Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="howToPlay" class="screen-overlay howto-screen" aria-label="How to play" aria-hidden="true">
+      <div class="menu-panel howto-panel">
+        <span class="menu-kicker">FIELD MANUAL</span>
+        <h1>How to Play</h1>
+        <p class="menu-copy">Repair the lighthouse before the storm takes the island.</p>
+
+        <div class="howto-grid">
+          <article class="howto-card">
+            <span class="howto-number">01</span>
+            <h2>Explore</h2>
+            <p>Move with WASD or the arrow keys. Search the island for metal, electrical, mechanical and energy parts.</p>
+          </article>
+          <article class="howto-card">
+            <span class="howto-number">02</span>
+            <h2>Repair</h2>
+            <p>Stand close to a system and hold E. Repairs consume the resources shown in the HUD.</p>
+          </article>
+          <article class="howto-card">
+            <span class="howto-number">03</span>
+            <h2>Activate</h2>
+            <p>With all systems restored, hold Space to charge and align the lighthouse beacon.</p>
+          </article>
+          <article class="howto-card">
+            <span class="howto-number">04</span>
+            <h2>Survive</h2>
+            <p>Read storm warnings, avoid debris and lightning, and keep your health above zero.</p>
+          </article>
+        </div>
+
+        <div class="key-guide" aria-label="Keyboard controls">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>E</kbd> Repair</span>
+          <span><kbd>Space</kbd> Beacon</span>
+          <span><kbd>P</kbd> Pause</span>
+        </div>
+
+        <button id="howToBackButton" class="menu-button menu-button-primary" type="button">Back to Main Menu</button>
+      </div>
+    </section>
+
+    <section id="levelSelect" class="level-select" aria-label="Level selection" aria-hidden="true">
       <header class="level-select-header">
         <div>
           <span class="level-eyebrow">LIGHTHOUSE OPERATIONS</span>

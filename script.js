@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "lighthouseKeeper.levelProgress.v1";
+  const SETTINGS_KEY = "lighthouseKeeper.settings.v1";
   const Scoring = window.LighthouseScoring;
 
   const LEVELS = [
@@ -32,6 +33,50 @@
 
   function saveProgress() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch (_) {}
+  }
+
+  const defaultSettings = () => ({ sound: true, reducedMotion: false, hints: true });
+
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+      if (!saved || typeof saved !== "object") return defaultSettings();
+      return {
+        sound: saved.sound !== false,
+        reducedMotion: saved.reducedMotion === true,
+        hints: saved.hints !== false
+      };
+    } catch (_) {
+      return defaultSettings();
+    }
+  }
+
+  let settings = loadSettings();
+
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+  }
+
+  function setToggleState(id, enabled) {
+    const button = document.getElementById(id);
+    if (!button) return;
+    button.setAttribute("aria-pressed", String(enabled));
+    button.textContent = enabled ? "On" : "Off";
+  }
+
+  function applySettings() {
+    if (typeof game !== "undefined" && game) game.soundEnabled = settings.sound;
+
+    const shell = document.querySelector(".game-shell");
+    shell?.classList.toggle("reduced-motion", settings.reducedMotion);
+    shell?.classList.toggle("hide-hints", !settings.hints);
+
+    const soundButton = document.getElementById("soundButton");
+    if (soundButton) soundButton.setAttribute("aria-pressed", String(settings.sound));
+
+    setToggleState("settingsSoundToggle", settings.sound);
+    setToggleState("settingsMotionToggle", settings.reducedMotion);
+    setToggleState("settingsHintsToggle", settings.hints);
   }
 
   function getRunResult(levelId) {
@@ -114,6 +159,192 @@
   }
 
   let victoryShownForLevel = null;
+  let currentScreen = "mainmenu";
+  let levelSelectReturn = "mainmenu";
+  let settingsReturn = "mainmenu";
+  let lastGameState = GameState.MENU;
+  let gameOverShownForRun = null;
+
+  const ALL_SCREENS = [
+    "mainMenu",
+    "levelSelect",
+    "levelIntro",
+    "pauseMenu",
+    "gameOverScreen",
+    "victoryScreen",
+    "settingsScreen",
+    "howToPlay"
+  ];
+
+  function setScreenOpen(id, open) {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.classList.toggle("open", open);
+    element.setAttribute("aria-hidden", open ? "false" : "true");
+  }
+
+  function hideScreens() {
+    ALL_SCREENS.forEach(id => setScreenOpen(id, false));
+  }
+
+  function showGameplay() {
+    currentScreen = "gameplay";
+    hideScreens();
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
+  }
+
+  function updateMenuSummary() {
+    const completedCount = LEVELS.filter(level => (Number(progress.completed[level.id]) || 0) > 0).length;
+    const percent = Math.round((completedCount / LEVELS.length) * 100);
+    const status = document.getElementById("mainMenuStatus");
+    const label = document.getElementById("mainMenuProgressLabel");
+    const track = document.getElementById("mainMenuProgressTrack");
+    const bar = document.getElementById("mainMenuProgressBar");
+    const playHint = document.getElementById("playButtonHint");
+
+    if (status) {
+      status.textContent = progress.campaignCompleted
+        ? "All four missions complete — the light endures."
+        : `${progress.unlockedLevel} of ${LEVELS.length} missions unlocked`;
+    }
+    if (label) label.textContent = `${percent}%`;
+    if (track) {
+      track.setAttribute("aria-valuenow", String(percent));
+      track.setAttribute("aria-valuetext", `${completedCount} of ${LEVELS.length} missions complete`);
+    }
+    if (bar) bar.style.width = `${percent}%`;
+
+    if (playHint) {
+      if (progress.campaignCompleted) {
+        playHint.textContent = "Replay the campaign";
+      } else if (progress.unlockedLevel > 1) {
+        playHint.textContent = `Continue · Mission ${String(progress.unlockedLevel).padStart(2, "0")}`;
+      } else {
+        playHint.textContent = "Begin your first mission";
+      }
+    }
+  }
+
+  function nextMissionToPlay() {
+    if (progress.campaignCompleted) return 1;
+    return Math.max(1, Math.min(4, progress.unlockedLevel || 1));
+  }
+
+  function showMainMenu() {
+    currentScreen = "mainmenu";
+    levelSelectReturn = "mainmenu";
+    settingsReturn = "mainmenu";
+    hideScreens();
+    setScreenOpen("mainMenu", true);
+    document.querySelector(".game-shell")?.classList.add("menu-open");
+    game.state = GameState.MENU;
+    lastGameState = GameState.MENU;
+    updateMenuSummary();
+  }
+
+  function pauseRunSummary() {
+    const level = LEVELS.find(item => item.id === game.levelNumber) || LEVELS[0];
+    const remaining = Math.max(0, Math.ceil((game.levelDuration || 0) - (game.elapsed || 0)));
+    const repaired = Object.values(game.components || {}).filter(component => component.repaired).length;
+    const summary = document.getElementById("pauseSummary");
+    if (summary) {
+      summary.textContent = `${level.name} · ${formatTime(remaining)} remaining · ${repaired} of 3 systems restored · ${Math.round(game.score || 0).toLocaleString()} points`;
+    }
+  }
+
+  function showPause() {
+    currentScreen = "pause";
+    hideScreens();
+    setScreenOpen("pauseMenu", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
+    pauseRunSummary();
+  }
+
+  function showGameOver() {
+    if (!game || game.state !== GameState.LOSE) return;
+    const levelId = Math.max(1, Math.min(4, game.levelNumber || 1));
+    const runKey = `${levelId}:${game.runId || 0}`;
+    if (gameOverShownForRun === runKey && currentScreen === "gameover") return;
+    gameOverShownForRun = runKey;
+
+    const level = LEVELS.find(item => item.id === levelId) || LEVELS[0];
+    const remaining = Math.max(0, Math.ceil((game.levelDuration || 0) - (game.elapsed || 0)));
+    const outOfTime = (game.elapsed || 0) >= (game.levelDuration || 0);
+    const title = document.getElementById("gameOverTitle");
+    const summary = document.getElementById("gameOverSummary");
+    const score = document.getElementById("gameOverScore");
+    const health = document.getElementById("gameOverHealth");
+    const time = document.getElementById("gameOverTime");
+
+    if (title) title.textContent = outOfTime ? "The Storm Outlasted You" : "The Light Went Dark";
+    if (summary) {
+      summary.textContent = outOfTime
+        ? `${level.name} ended before the beacon was restored. The mission clock ran out — regroup and try a faster route.`
+        : `${level.name} ended when the keeper fell. Watch the storm warnings and keep your health above zero.`;
+    }
+    if (score) score.textContent = Math.max(0, Math.round(game.score || 0)).toLocaleString();
+    if (health) health.textContent = String(Math.max(0, Math.ceil((game.player && game.player.health) || 0)));
+    if (time) time.textContent = formatTime(remaining);
+
+    currentScreen = "gameover";
+    hideScreens();
+    setScreenOpen("gameOverScreen", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
+  }
+
+  function openSettings(returnTo = "mainmenu") {
+    settingsReturn = returnTo;
+    currentScreen = "settings";
+    hideScreens();
+    setScreenOpen("settingsScreen", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
+    applySettings();
+  }
+
+  function closeSettings() {
+    setScreenOpen("settingsScreen", false);
+    if (settingsReturn === "pause" && game.state === GameState.PAUSED) {
+      showPause();
+    } else {
+      showMainMenu();
+    }
+  }
+
+  function openHowToPlay() {
+    currentScreen = "howto";
+    hideScreens();
+    setScreenOpen("howToPlay", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
+  }
+
+  function closeHowToPlay() {
+    setScreenOpen("howToPlay", false);
+    showMainMenu();
+  }
+
+  function returnToMainMenu() {
+    gameOverShownForRun = null;
+    victoryShownForLevel = null;
+    game.state = GameState.MENU;
+    showMainMenu();
+  }
+
+  function closeLevelSelect() {
+    setScreenOpen("levelSelect", false);
+    if (levelSelectReturn === "gameplay") {
+      game.state = GameState.PLAYING;
+      lastGameState = GameState.PLAYING;
+      showGameplay();
+    } else if (levelSelectReturn === "pause") {
+      showPause();
+    } else if (levelSelectReturn === "gameover") {
+      showGameOver();
+    } else if (levelSelectReturn === "victory") {
+      showVictory();
+    } else {
+      showMainMenu();
+    }
+  }
 
   function setVictoryText(id, value) {
     const element = document.getElementById(id);
@@ -124,7 +355,7 @@
     if (!game || game.state !== GameState.WIN) return;
     const levelId = Math.max(1, Math.min(4, game.levelNumber || 1));
     const runKey = `${levelId}:${game.runId || 0}`;
-    if (victoryShownForLevel === runKey) return;
+    if (victoryShownForLevel === runKey && currentScreen === "victory") return;
     victoryShownForLevel = runKey;
 
     const outcome = completeCurrentLevel();
@@ -194,15 +425,23 @@
       nextButton.hidden = true;
     }
 
-    const victory = document.getElementById("victoryScreen");
-    victory?.classList.add("open");
-    victory?.setAttribute("aria-hidden", "false");
+    currentScreen = "victory";
+    hideScreens();
+    setScreenOpen("victoryScreen", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
   }
 
-  function openLevelSelect() {
+  function openLevelSelect(returnTo = "mainmenu") {
+    levelSelectReturn = returnTo;
+    if (returnTo === "gameplay" && game.state === GameState.PLAYING) {
+      game.state = GameState.PAUSED;
+      lastGameState = GameState.PAUSED;
+    }
+    currentScreen = "levels";
+    hideScreens();
     renderLevelCards();
-    const levelSelect = document.getElementById("levelSelect");
-    if (levelSelect) levelSelect.classList.add("open");
+    setScreenOpen("levelSelect", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
   }
 
   function updateHudLabels() {
@@ -244,16 +483,10 @@
     document.getElementById("introDifficulty").textContent = `Difficulty: ${level.difficulty}`;
     document.getElementById("introTimer").textContent = `Time: ${formatTime(level.duration)}`;
 
-    const levelSelect = document.getElementById("levelSelect");
-    if (levelSelect) levelSelect.classList.remove("open");
-
-    const victory = document.getElementById("victoryScreen");
-    victory?.classList.remove("open");
-    victory?.setAttribute("aria-hidden", "true");
-
-    const intro = document.getElementById("levelIntro");
-    intro?.classList.add("open");
-    intro?.setAttribute("aria-hidden", "false");
+    currentScreen = "intro";
+    hideScreens();
+    setScreenOpen("levelIntro", true);
+    document.querySelector(".game-shell")?.classList.remove("menu-open");
   }
 
   function startLevel(levelId) {
@@ -266,6 +499,7 @@
 
   function beginPendingLevel() {
     victoryShownForLevel = null;
+    gameOverShownForRun = null;
     const level = LEVELS.find(item => item.id === pendingLevelId);
     if (!level) return;
 
@@ -273,13 +507,7 @@
     game.levelNumber = level.id;
     game.start();
 
-    const intro = document.getElementById("levelIntro");
-    intro?.classList.remove("open");
-    intro?.setAttribute("aria-hidden", "true");
-    const victory = document.getElementById("victoryScreen");
-    victory?.classList.remove("open");
-    victory?.setAttribute("aria-hidden", "true");
-
+    showGameplay();
     updateHudLabels();
   }
 
@@ -295,44 +523,163 @@
     }
   });
 
+  function requestExit() {
+    const note = document.getElementById("mainMenuExitNote");
+    try { window.close(); } catch (_) {}
+    window.setTimeout(() => {
+      if (!window.closed && note) {
+        note.textContent = "Close requested — use your browser's tab controls if it stays open.";
+      }
+    }, 200);
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    applySettings();
+    renderLevelCards();
+    showMainMenu();
+
     const closeButton = document.getElementById("levelSelectClose");
     const resetButton = document.getElementById("resetProgress");
     const missionsButton = document.getElementById("missionsButton");
+
+    document.querySelectorAll("[data-menu-action]").forEach(button => {
+      button.addEventListener("click", () => {
+        const action = button.dataset.menuAction;
+        if (action === "play") {
+          startLevel(nextMissionToPlay());
+        } else if (action === "levels") {
+          openLevelSelect("mainmenu");
+        } else if (action === "howto") {
+          openHowToPlay();
+        } else if (action === "settings") {
+          openSettings("mainmenu");
+        } else if (action === "exit") {
+          requestExit();
+        }
+      });
+    });
+
     document.getElementById("beginLevel")?.addEventListener("click", beginPendingLevel);
+
+    document.getElementById("resumeButton")?.addEventListener("click", () => {
+      game.state = GameState.PLAYING;
+      lastGameState = GameState.PLAYING;
+      showGameplay();
+    });
+
+    document.getElementById("pauseRestartButton")?.addEventListener("click", () => {
+      pendingLevelId = game.levelNumber || pendingLevelId;
+      beginPendingLevel();
+    });
+
+    document.getElementById("pauseSettingsButton")?.addEventListener("click", () => openSettings("pause"));
+    document.getElementById("pauseMainMenuButton")?.addEventListener("click", returnToMainMenu);
+
     document.getElementById("replayLevelButton")?.addEventListener("click", () => {
       pendingLevelId = game.levelNumber || pendingLevelId;
       beginPendingLevel();
     });
+
     document.getElementById("nextLevelButton")?.addEventListener("click", () => {
       const nextId = Math.min(4, (game.levelNumber || 1) + 1);
       if (nextId <= progress.unlockedLevel) {
-        pendingLevelId = nextId;
         showLevelIntro(nextId);
+      } else {
+        openLevelSelect("victory");
       }
     });
-    document.getElementById("victoryMissionsButton")?.addEventListener("click", () => {
-      document.getElementById("victoryScreen")?.classList.remove("open");
-      document.getElementById("victoryScreen")?.setAttribute("aria-hidden", "true");
-      openLevelSelect();
+
+    document.getElementById("victoryMissionsButton")?.addEventListener("click", () => openLevelSelect("victory"));
+
+    document.getElementById("gameOverRetryButton")?.addEventListener("click", () => {
+      pendingLevelId = game.levelNumber || pendingLevelId;
+      beginPendingLevel();
+    });
+    document.getElementById("gameOverMissionsButton")?.addEventListener("click", () => openLevelSelect("gameover"));
+    document.getElementById("gameOverMainMenuButton")?.addEventListener("click", returnToMainMenu);
+
+    document.getElementById("settingsSoundToggle")?.addEventListener("click", () => {
+      settings.sound = !settings.sound;
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("settingsMotionToggle")?.addEventListener("click", () => {
+      settings.reducedMotion = !settings.reducedMotion;
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("settingsHintsToggle")?.addEventListener("click", () => {
+      settings.hints = !settings.hints;
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("settingsBackButton")?.addEventListener("click", closeSettings);
+    document.getElementById("settingsMainMenuButton")?.addEventListener("click", returnToMainMenu);
+
+    document.getElementById("howToBackButton")?.addEventListener("click", closeHowToPlay);
+
+    document.getElementById("soundButton")?.addEventListener("click", () => {
+      settings.sound = Boolean(game.soundEnabled);
+      saveSettings();
+      setToggleState("settingsSoundToggle", settings.sound);
     });
 
-    if (closeButton) closeButton.addEventListener("click", () => {
-      document.getElementById("levelSelect")?.classList.remove("open");
-      if (game.state === GameState.MENU) game.state = GameState.MENU;
-    });
+    if (closeButton) closeButton.addEventListener("click", closeLevelSelect);
 
     if (resetButton) resetButton.addEventListener("click", () => {
       progress = defaultProgress();
       saveProgress();
       renderLevelCards();
+      updateMenuSummary();
     });
 
-    if (missionsButton) missionsButton.addEventListener("click", openLevelSelect);
+    if (missionsButton) missionsButton.addEventListener("click", () => {
+      openLevelSelect(game.state === GameState.PAUSED ? "pause" : "gameplay");
+    });
 
-    openLevelSelect();
+    window.addEventListener("keydown", event => {
+      if (event.code !== "Escape") return;
+      if (currentScreen === "settings") {
+        event.preventDefault();
+        closeSettings();
+      } else if (currentScreen === "howto") {
+        event.preventDefault();
+        closeHowToPlay();
+      } else if (currentScreen === "levels") {
+        event.preventDefault();
+        closeLevelSelect();
+      } else if (currentScreen === "pause") {
+        event.preventDefault();
+        game.state = GameState.PLAYING;
+        lastGameState = GameState.PLAYING;
+        showGameplay();
+      } else if (currentScreen === "intro") {
+        event.preventDefault();
+        returnToMainMenu();
+      } else if (currentScreen === "gameplay") {
+        event.preventDefault();
+        game.togglePause();
+      }
+    });
+
     setInterval(() => {
-      if (game.state === GameState.WIN) showVictory();
+      const state = game.state;
+      if (state === GameState.WIN) {
+        if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "victory") {
+          showVictory();
+        }
+      } else if (state === GameState.LOSE) {
+        if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "gameover") {
+          showGameOver();
+        }
+      } else if (state === GameState.PAUSED) {
+        if (currentScreen === "gameplay") showPause();
+      } else if (state === GameState.PLAYING) {
+        if (currentScreen === "pause" || currentScreen === "gameover" || currentScreen === "victory") {
+          showGameplay();
+        }
+      }
+      lastGameState = state;
       updateHudLabels();
     }, 100);
   });

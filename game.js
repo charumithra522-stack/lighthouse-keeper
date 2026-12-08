@@ -20,7 +20,9 @@ const keys = new Set();
 class Input {
   constructor() {
     window.addEventListener("keydown", (event) => {
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyE"].includes(event.code)) {
+      const gameplayActive = typeof game !== "undefined" &&
+        (game.state === GameState.PLAYING || game.state === GameState.PAUSED);
+      if (gameplayActive && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyE"].includes(event.code)) {
         event.preventDefault();
       }
       keys.add(event.code);
@@ -30,15 +32,12 @@ class Input {
       }
 
       if (event.code === "KeyP" || event.code === "Escape") {
-        game.togglePause();
-      }
-      if (event.code === "Enter") {
-        if (game.state === GameState.MENU || game.state === GameState.WIN || game.state === GameState.LOSE) {
-          game.start();
-        }
+        const overlayBlocking = document.querySelector("#mainMenu.open, #levelSelect.open, #settingsScreen.open, #howToPlay.open, #levelIntro.open, #gameOverScreen.open, #victoryScreen.open");
+        if (!overlayBlocking && event.code === "KeyP") game.togglePause();
       }
       if (event.code === "KeyR") {
-        game.start();
+        const overlayBlocking = document.querySelector("#mainMenu.open, #levelSelect.open, #settingsScreen.open, #howToPlay.open, #levelIntro.open, #gameOverScreen.open, #victoryScreen.open");
+        if (!overlayBlocking && (game.state === GameState.PLAYING || game.state === GameState.PAUSED)) game.start();
       }
 
       const weatherPreset = { Digit1: "mild", Digit2: "storm", Digit3: "severe" }[event.code];
