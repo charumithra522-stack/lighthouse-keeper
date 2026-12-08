@@ -5,6 +5,14 @@ const ctx = canvas.getContext("2d");
 const Scoring = window.LighthouseScoring;
 const GameAudio = window.LighthouseAudio || null;
 
+const RESOURCE_COLORS = {
+  metal: "#c98255",
+  electrical: "#9fb1b4",
+  mechanical: "#82cfac",
+  energy: "#f2b95c"
+};
+const WARM_LIGHT = "#ffe9a8";
+
 const WIDTH = canvas.width;
 const HEIGHT = canvas.height;
 
@@ -74,6 +82,7 @@ class LighthouseGame {
       ? Scoring.createScoreLedger()
       : null;
     this.soundEnabled = this.soundEnabled ?? true;
+    this.reducedMotion = this.reducedMotion ?? false;
     this.footstepTimer = 0;
     this.__beaconSoundOn = false;
     GameAudio?.repairStop?.();
@@ -236,6 +245,499 @@ class LighthouseGame {
         radius: 42,
         pulse: 0
       }
+    };
+
+    this.initVisuals();
+  }
+
+  initVisuals() {
+    this.visualTime = 0;
+    this.lighthouseSpin = Math.random() * Math.PI * 2;
+    this.rainDrops = Array.from({ length: 250 }, () => this.createRainDrop(Math.random() < 0.6));
+    this.activeRainCount = 0;
+    this.particles = [];
+    this.lightningBolt = null;
+    this.lightningFlash = 0;
+    this.thunderPulse = 0;
+    this.activationFx = { generator: 0, mechanism: 0, panel: 0, lighthouse: 0 };
+    this.repairFx = { active: false, key: null, sparkTimer: 0 };
+    this.victoryFx = { timer: 0, started: false, emberTimer: 0 };
+    this.prevRepaired = { generator: false, mechanism: false, panel: false };
+    this.prevOperational = false;
+    this.rainSplashTimer = 0;
+    this._layers = this._layers || { sky: null, land: null };
+    this._repairing = false;
+    this._repairKey = null;
+  }
+
+  createRainDrop(anywhere) {
+    return {
+      x: Math.random() * (WIDTH + 260) - 130,
+      y: anywhere ? Math.random() * HEIGHT : -20 - Math.random() * 90,
+      depth: 0.45 + Math.random() * 0.85,
+      speed: 360 + Math.random() * 320,
+      length: 8 + Math.random() * 13
+    };
+  }
+
+  updateVisuals(dt) {
+    dt = Math.max(0, Math.min(dt, 0.05));
+    if (!Number.isFinite(dt)) return;
+
+    this.visualTime = (this.visualTime || 0) + dt;
+    const spinScale = this.reducedMotion ? 0.55 : 1;
+    this.lighthouseSpin = (this.lighthouseSpin || 0) + dt * 0.55 * spinScale;
+
+    this.lightningFlash = Math.max(0, (this.lightningFlash || 0) - dt * 2.8);
+    this.thunderPulse = Math.max(0, (this.thunderPulse || 0) - dt * 1.4);
+
+    this.updateRain(dt);
+    this.updateParticles(dt);
+    this.updateLightningFx(dt);
+    this.updateRepairFx(dt);
+    this.updateActivationFx(dt);
+
+    if (this.components) {
+      for (const key of ["generator", "mechanism", "panel"]) {
+        const repaired = Boolean(this.components[key]?.repaired);
+        if (repaired && !this.prevRepaired[key]) {
+          this.activationFx[key] = 1.25;
+          this.spawnActivationBurst(key);
+        }
+        this.prevRepaired[key] = repaired;
+      }
+    }
+
+    const operational = Boolean(this.operational);
+    if (operational && !this.prevOperational) {
+      this.activationFx.lighthouse = 1.5;
+      this.spawnLighthouseBurst();
+    }
+    this.prevOperational = operational;
+
+    if (this.state === GameState.WIN) {
+      if (!this.victoryFx.started) {
+        this.victoryFx.started = true;
+        this.victoryFx.timer = this.reducedMotion ? 1.4 : 3.4;
+        this.victoryFx.emberTimer = 0;
+        this.spawnVictoryBurst();
+      }
+    } else {
+      this.victoryFx.started = false;
+      this.victoryFx.timer = Math.max(0, this.victoryFx.timer - dt);
+    }
+    this.updateVictoryFx(dt);
+  }
+
+  updateRain(dt) {
+    if (!this.weather || !this.rainDrops) return;
+    const intensity = Math.max(0, Math.min(1, this.weather.intensity ?? 0.4));
+    const count = Math.min(
+      this.rainDrops.length,
+      Math.round((30 + intensity * 210) * (this.reducedMotion ? 0.55 : 1))
+    );
+    this.activeRainCount = count;
+    const rainSpeed = this.weather.rainSpeed ?? 300;
+    const wind = this.weather.wind ?? 20;
+    const fall = 0.45 + intensity * 0.9;
+
+    for (let index = 0; index < count; index += 1) {
+      const drop = this.rainDrops[index];
+      drop.y += (drop.speed * fall + rainSpeed * 0.3) * dt;
+      drop.x -= wind * drop.depth * dt * 1.15;
+      if (drop.y > HEIGHT + 24) {
+        drop.y = -20 - Math.random() * 70;
+        drop.x = Math.random() * (WIDTH + 260) - 130;
+      }
+      if (drop.x < -140) drop.x = WIDTH + 120;
+      else if (drop.x > WIDTH + 140) drop.x = -120;
+    }
+
+    this.rainSplashTimer -= dt;
+    if (intensity > 0.22 && this.rainSplashTimer <= 0) {
+      this.rainSplashTimer = 0.09 - intensity * 0.04;
+      const x = 40 + Math.random() * (WIDTH - 80);
+      const y = 330 + Math.random() * 150;
+      this.spawnParticles(1, {
+        kind: "splash",
+        x,
+        y,
+        angle: -Math.PI / 2,
+        spread: 0.9,
+        speedMin: 12,
+        speedMax: 34,
+        lifeMin: 0.18,
+        lifeMax: 0.32,
+        sizeMin: 0.8,
+        sizeMax: 1.6,
+        colors: ["rgba(198, 226, 230, 0.7)", "rgba(160, 205, 214, 0.6)"],
+        gravity: 90
+      });
+    }
+  }
+
+  updateParticles(dt) {
+    const particles = this.particles;
+    if (!particles) return;
+    for (let index = particles.length - 1; index >= 0; index -= 1) {
+      const particle = particles[index];
+      particle.life -= dt;
+      if (particle.life <= 0) {
+        particles.splice(index, 1);
+        continue;
+      }
+      particle.vy += (particle.gravity || 0) * dt;
+      const drag = Math.max(0, 1 - (particle.drag || 0) * dt);
+      particle.vx *= drag;
+      particle.vy *= drag;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.rotation = (particle.rotation || 0) + (particle.spin || 0) * dt;
+    }
+    if (particles.length > 340) particles.splice(0, particles.length - 340);
+  }
+
+  updateLightningFx(dt) {
+    if (!this.lightningBolt) return;
+    this.lightningBolt.timer -= dt;
+    if (this.lightningBolt.timer <= 0) this.lightningBolt = null;
+  }
+
+  updateRepairFx(dt) {
+    const repairing = Boolean(this._repairing && this._repairKey && this.state === GameState.PLAYING);
+    this.repairFx.active = repairing;
+    this.repairFx.key = repairing ? this._repairKey : null;
+    if (!repairing) {
+      this.repairFx.sparkTimer = 0;
+      return;
+    }
+    const component = this.components[this._repairKey];
+    if (!component) return;
+    this.repairFx.sparkTimer -= dt;
+    if (this.repairFx.sparkTimer <= 0) {
+      this.repairFx.sparkTimer = 0.05 + Math.random() * 0.05;
+      const color = this._repairKey === "generator"
+        ? "#a9e8c0"
+        : this._repairKey === "mechanism"
+          ? "#ffe08f"
+          : "#9fd8e0";
+      this.spawnParticles(this.reducedMotion ? 1 : 2, {
+        kind: "spark",
+        x: component.x + (Math.random() - 0.5) * 26,
+        y: component.y + (Math.random() - 0.5) * 22,
+        angle: Math.random() * Math.PI * 2,
+        spread: 0.5,
+        speedMin: 25,
+        speedMax: 90,
+        lifeMin: 0.18,
+        lifeMax: 0.4,
+        sizeMin: 1,
+        sizeMax: 2.4,
+        colors: [color, "#fff3c4"],
+        gravity: 120,
+        drag: 1.5
+      });
+    }
+  }
+
+  updateActivationFx(dt) {
+    for (const key of Object.keys(this.activationFx)) {
+      this.activationFx[key] = Math.max(0, this.activationFx[key] - dt);
+    }
+  }
+
+  updateVictoryFx(dt) {
+    const victory = this.victoryFx;
+    victory.timer = Math.max(0, victory.timer - dt);
+    if (victory.timer <= 0) return;
+    victory.emberTimer -= dt;
+    if (victory.emberTimer <= 0) {
+      victory.emberTimer = this.reducedMotion ? 0.22 : 0.08;
+      const x = this.lighthouse.x + (Math.random() - 0.5) * 180;
+      this.spawnParticles(this.reducedMotion ? 1 : 2, {
+        kind: "ember",
+        x,
+        y: this.lighthouse.y - 40 - Math.random() * 60,
+        angle: -Math.PI / 2,
+        spread: 1.3,
+        speedMin: 18,
+        speedMax: 70,
+        lifeMin: 0.8,
+        lifeMax: 1.8,
+        sizeMin: 1.2,
+        sizeMax: 2.8,
+        colors: ["#ffe9a8", "#f2c76f", "#fff6d4"],
+        gravity: -14,
+        drag: 0.4
+      });
+    }
+  }
+
+  spawnParticles(count, options = {}) {
+    if (!this.particles) this.particles = [];
+    let remaining = count;
+    if (this.reducedMotion) remaining = Math.max(1, Math.round(count * 0.55));
+    const radius = options.radius || 0;
+    const spread = options.spread ?? Math.PI * 2;
+    for (let index = 0; index < remaining; index += 1) {
+      const angle = options.angle !== undefined
+        ? options.angle + (Math.random() - 0.5) * spread
+        : Math.random() * Math.PI * 2;
+      const speedMin = options.speedMin ?? 20;
+      const speedMax = options.speedMax ?? 90;
+      const speed = speedMin + Math.random() * Math.max(0, speedMax - speedMin);
+      const lifeMin = options.lifeMin ?? 0.4;
+      const lifeMax = options.lifeMax ?? 0.9;
+      const life = lifeMin + Math.random() * Math.max(0, lifeMax - lifeMin);
+      const sizeMin = options.sizeMin ?? 1.2;
+      const sizeMax = options.sizeMax ?? 3;
+      const colors = options.colors || [options.color || WARM_LIGHT];
+      this.particles.push({
+        kind: options.kind || "spark",
+        x: (options.x || 0) + (Math.random() - 0.5) * radius,
+        y: (options.y || 0) + (Math.random() - 0.5) * radius,
+        vx: Math.cos(angle) * speed + (options.vx || 0),
+        vy: Math.sin(angle) * speed + (options.vy || 0),
+        life,
+        maxLife: life,
+        size: sizeMin + Math.random() * Math.max(0, sizeMax - sizeMin),
+        color: colors[Math.floor(Math.random() * colors.length)],
+        gravity: options.gravity || 0,
+        drag: options.drag || 0,
+        spin: options.spin || 0,
+        rotation: Math.random() * Math.PI * 2
+      });
+    }
+    if (this.particles.length > 340) this.particles.splice(0, this.particles.length - 340);
+  }
+
+  spawnCollectionBurst(item) {
+    const color = RESOURCE_COLORS[item.type] || "#dce9e4";
+    this.spawnParticles(10, {
+      kind: "spark",
+      x: item.x,
+      y: item.y,
+      angle: Math.random() * Math.PI * 2,
+      spread: Math.PI * 2,
+      speedMin: 30,
+      speedMax: 110,
+      lifeMin: 0.25,
+      lifeMax: 0.6,
+      sizeMin: 1,
+      sizeMax: 2.6,
+      colors: [color, "#fff4cf"],
+      gravity: 60,
+      drag: 1.8
+    });
+    this.spawnParticles(4, {
+      kind: "dust",
+      x: item.x,
+      y: item.y,
+      speedMin: 8,
+      speedMax: 30,
+      lifeMin: 0.3,
+      lifeMax: 0.55,
+      sizeMin: 2,
+      sizeMax: 4,
+      colors: [color],
+      drag: 2
+    });
+  }
+
+  spawnActivationBurst(key) {
+    const component = this.components[key];
+    if (!component) return;
+    const palettes = {
+      generator: ["#83e2a8", "#b8efc1", "#fff3c4"],
+      mechanism: ["#ffe08f", "#f2c76f", "#fff6d4"],
+      panel: ["#8ed4dc", "#a9e8e8", "#e8fbff"]
+    };
+    this.spawnParticles(20, {
+      kind: "spark",
+      x: component.x,
+      y: component.y,
+      radius: 20,
+      speedMin: 40,
+      speedMax: 150,
+      lifeMin: 0.35,
+      lifeMax: 0.9,
+      sizeMin: 1.2,
+      sizeMax: 3.2,
+      colors: palettes[key] || [WARM_LIGHT],
+      gravity: 80,
+      drag: 1.4
+    });
+    this.spawnParticles(8, {
+      kind: "dust",
+      x: component.x,
+      y: component.y,
+      radius: 18,
+      speedMin: 12,
+      speedMax: 45,
+      lifeMin: 0.5,
+      lifeMax: 1,
+      sizeMin: 3,
+      sizeMax: 7,
+      colors: [palettes[key]?.[0] || WARM_LIGHT],
+      drag: 1.2
+    });
+  }
+
+  spawnLighthouseBurst() {
+    const x = this.lighthouse.x;
+    const y = this.lighthouse.y - 52;
+    this.spawnParticles(26, {
+      kind: "spark",
+      x,
+      y,
+      radius: 14,
+      speedMin: 40,
+      speedMax: 160,
+      lifeMin: 0.5,
+      lifeMax: 1.2,
+      sizeMin: 1.4,
+      sizeMax: 3.4,
+      colors: ["#ffe9a8", "#fff6d4", "#f2c76f"],
+      gravity: 40,
+      drag: 1
+    });
+    this.spawnParticles(10, {
+      kind: "ember",
+      x,
+      y,
+      speedMin: 20,
+      speedMax: 70,
+      lifeMin: 0.8,
+      lifeMax: 1.8,
+      sizeMin: 1.4,
+      sizeMax: 3,
+      colors: ["#ffe9a8", "#f2c76f"],
+      gravity: -18,
+      drag: 0.5
+    });
+  }
+
+  spawnVictoryBurst() {
+    const x = this.lighthouse.x;
+    const y = this.lighthouse.y - 52;
+    this.spawnParticles(42, {
+      kind: "spark",
+      x,
+      y,
+      angle: -Math.PI / 2,
+      spread: Math.PI * 2,
+      speedMin: 60,
+      speedMax: 240,
+      lifeMin: 0.7,
+      lifeMax: 1.8,
+      sizeMin: 1.5,
+      sizeMax: 4,
+      colors: ["#ffe9a8", "#fff6d4", "#f2c76f", "#a9e8e8"],
+      gravity: 70,
+      drag: 0.9
+    });
+    this.spawnParticles(18, {
+      kind: "ember",
+      x,
+      y: y + 20,
+      angle: -Math.PI / 2,
+      spread: Math.PI,
+      speedMin: 30,
+      speedMax: 110,
+      lifeMin: 1.2,
+      lifeMax: 2.4,
+      sizeMin: 1.4,
+      sizeMax: 3.2,
+      colors: ["#ffe9a8", "#f2c76f"],
+      gravity: -20,
+      drag: 0.4
+    });
+  }
+
+  triggerLightningStrike(targetX, targetY, intensity = 0.8) {
+    const power = Math.max(0, Math.min(1, intensity));
+    this.lightningFlash = Math.max(this.lightningFlash, 0.6 + power * 0.4);
+    this.thunderPulse = Math.max(this.thunderPulse, 0.45 + power * 0.5);
+
+    const startX = Math.max(70, Math.min(WIDTH - 70, targetX + (Math.random() - 0.5) * 130));
+    const endY = Math.max(150, Math.min(HEIGHT - 40, targetY));
+    const segments = 7;
+    const points = [{ x: startX, y: -16 }];
+    let x = startX;
+    for (let index = 1; index <= segments; index += 1) {
+      const t = index / segments;
+      const targetShift = (targetX - startX) * t;
+      x = startX + targetShift + (Math.random() - 0.5) * (42 - index * 2);
+      points.push({
+        x: Math.max(30, Math.min(WIDTH - 30, x)),
+        y: -16 + (endY + 16) * t
+      });
+    }
+
+    const branches = [];
+    const branchCount = this.reducedMotion ? 1 : 2;
+    for (let branch = 0; branch < branchCount; branch += 1) {
+      const anchor = points[2 + Math.floor(Math.random() * Math.max(1, points.length - 4))];
+      if (!anchor) continue;
+      const direction = Math.random() < 0.5 ? -1 : 1;
+      const branchPoints = [{ x: anchor.x, y: anchor.y }];
+      let bx = anchor.x;
+      let by = anchor.y;
+      const steps = 2 + Math.floor(Math.random() * 2);
+      for (let step = 0; step < steps; step += 1) {
+        bx += direction * (12 + Math.random() * 26);
+        by += 18 + Math.random() * 24;
+        branchPoints.push({ x: Math.max(20, Math.min(WIDTH - 20, bx)), y: Math.min(HEIGHT - 20, by) });
+      }
+      branches.push(branchPoints);
+    }
+
+    this.lightningBolt = {
+      points,
+      branches,
+      timer: 0.32,
+      life: 0.32,
+      intensity: power,
+      impact: { x: targetX, y: endY }
+    };
+
+    this.spawnParticles(8, {
+      kind: "spark",
+      x: targetX,
+      y: endY,
+      speedMin: 20,
+      speedMax: 80,
+      lifeMin: 0.2,
+      lifeMax: 0.5,
+      sizeMin: 1,
+      sizeMax: 2.4,
+      colors: ["#dcecff", "#fff6d4"],
+      gravity: 60,
+      drag: 1.5
+    });
+  }
+
+  getVisualDebugState() {
+    return {
+      level: this.levelNumber,
+      state: this.state,
+      visualTime: this.visualTime,
+      lighthouseSpin: this.lighthouseSpin,
+      rainCount: this.activeRainCount,
+      rainTotal: this.rainDrops?.length || 0,
+      particleCount: this.particles?.length || 0,
+      lightningActive: Boolean(this.lightningBolt),
+      lightningFlash: this.lightningFlash,
+      activation: { ...this.activationFx },
+      repairing: Boolean(this.repairFx?.active),
+      repairKey: this.repairFx?.key || null,
+      victory: Boolean(this.victoryFx?.timer > 0),
+      operational: Boolean(this.operational),
+      beaconActive: Boolean(this.beaconActive),
+      beamAngle: this.beaconAngle,
+      reducedMotion: Boolean(this.reducedMotion),
+      canvasSize: { width: WIDTH, height: HEIGHT },
+      viewport: { width: canvas.clientWidth, height: canvas.clientHeight }
     };
   }
 
@@ -556,6 +1058,7 @@ class LighthouseGame {
     item.collected = true;
     this.inventory[item.type] = (this.inventory[item.type] || 0) + 1;
     this.collectionEffects.push({ x: item.x, y: item.y, type: item.type, timer: 0.75 });
+    this.spawnCollectionBurst(item);
     this.playCollectionTone(item.type);
     const config = Scoring && typeof Scoring.getLevelConfig === "function"
       ? Scoring.getLevelConfig(this.levelNumber)
@@ -606,6 +1109,9 @@ class LighthouseGame {
   pause() {
     if (this.state !== GameState.PLAYING) return;
     this.state = GameState.PAUSED;
+    this._repairing = false;
+    this._repairKey = null;
+    this.repairFx.active = false;
     GameAudio?.pause?.();
   }
 
@@ -756,6 +1262,21 @@ class LighthouseGame {
       this.footstepTimer -= dt;
       if (this.footstepTimer <= 0) {
         GameAudio?.footstep?.();
+        this.spawnParticles(2, {
+          kind: "dust",
+          x: p.x + (Math.random() - 0.5) * 10,
+          y: p.y + 14,
+          angle: Math.PI / 2,
+          spread: 1.2,
+          speedMin: 6,
+          speedMax: 22,
+          lifeMin: 0.24,
+          lifeMax: 0.42,
+          sizeMin: 2,
+          sizeMax: 4,
+          colors: ["rgba(190, 205, 190, 0.5)", "rgba(150, 180, 175, 0.35)"],
+          drag: 2.4
+        });
         this.footstepTimer = 0.3 + Math.random() * 0.06;
       }
     } else {
@@ -982,6 +1503,7 @@ class LighthouseGame {
   updateComponents(dt) {
     this.activeComponent = null;
     let repairing = false;
+    let repairingKey = null;
 
     for (const [key, component] of Object.entries(this.components)) {
       const distance = Math.hypot(
@@ -1013,6 +1535,7 @@ class LighthouseGame {
           if (prerequisites && materialReady) {
             const repairRate = this.levelNumber === 1 ? 34 : this.levelNumber === 2 ? 28 : this.levelNumber === 3 ? 24 : 22;
             repairing = true;
+            repairingKey = key;
             component.progress = Math.min(100, component.progress + dt * repairRate);
             if (component.progress >= 100) {
               if (this.consumeResources(this.materialRequirements[key])) {
@@ -1039,6 +1562,8 @@ class LighthouseGame {
     if (repairing) GameAudio?.repairStart?.();
     else GameAudio?.repairStop?.();
 
+    this._repairing = repairing;
+    this._repairKey = repairing ? repairingKey : null;
     this.ePressed = false;
   }
 
@@ -1050,13 +1575,14 @@ class LighthouseGame {
 
   updateWeather(dt) {
     this.nextLightning -= dt;
-    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
-    this.thunderPulse = Math.max(0, this.thunderPulse - dt * 1.4);
 
     if (this.nextLightning <= 0) {
       if (Math.random() < this.weather.lightningChance) {
-        this.lightningFlash = 0.8 + this.weather.intensity * 0.2;
-        this.thunderPulse = 0.5 + this.weather.intensity * 0.5;
+        this.triggerLightningStrike(
+          270 + Math.random() * 520,
+          250 + Math.random() * 130,
+          this.weather.intensity
+        );
         GameAudio?.lightning?.(this.weather.intensity);
       }
       this.nextLightning = 1.8 + Math.random() * (5.5 - this.weather.intensity * 2.5);
@@ -1133,6 +1659,7 @@ class LighthouseGame {
           hazard.lightning.phase = "danger";
           hazard.lightning.phaseTimer = 0.55;
           hazard.lightning.pulse = 1;
+          this.triggerLightningStrike(hazard.lightning.x, hazard.lightning.y, 1);
           GameAudio?.lightning?.(1);
         } else {
           hazard.lightning.phase = "warning";
@@ -1170,15 +1697,6 @@ class LighthouseGame {
     wave.addColorStop(1, "rgba(255, 255, 255, 0.1)");
     ctx.fillStyle = wave;
     ctx.fillRect(x - 50, y, 100, 60);
-  }
-
-  triggerLightningStrike(x, y, radius) {
-    ctx.save();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
   }
 
   render() {
@@ -1242,63 +1760,38 @@ class LighthouseGame {
   }
 
   drawWorld() {
-    const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    sky.addColorStop(0, "#09182c");
-    sky.addColorStop(0.52, "#1b4058");
-    sky.addColorStop(0.82, "#4a6671");
-    sky.addColorStop(1, "#071722");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    this.ensureSceneLayers();
+    ctx.drawImage(this._layers.sky, 0, 0);
 
     this.drawStormGlow();
     this.drawClouds();
     this.drawMoon();
-    this.drawDistantIslands();
     this.drawOcean();
-
-    ctx.fillStyle = "#153c38";
-    ctx.beginPath();
-    ctx.moveTo(0, 350);
-    ctx.bezierCurveTo(125, 290, 265, 350, 410, 313);
-    ctx.bezierCurveTo(590, 270, 770, 333, 960, 286);
-    ctx.lineTo(960, HEIGHT);
-    ctx.lineTo(0, HEIGHT);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#47705a";
-    ctx.beginPath();
-    ctx.ellipse(520, 390, 470, 145, -0.02, 0, Math.PI * 2);
-    ctx.fill();
-
-    const moss = ctx.createLinearGradient(50, 260, 920, 500);
-    moss.addColorStop(0, "#365a48");
-    moss.addColorStop(0.5, "#668168");
-    moss.addColorStop(1, "#37584a");
-    ctx.fillStyle = moss;
-    ctx.beginPath();
-    ctx.ellipse(520, 405, 430, 115, -0.02, 0, Math.PI * 2);
-    ctx.fill();
-
+    ctx.drawImage(this._layers.land, 0, 0);
     this.drawShore();
-    this.drawEnvironmentalDetails();
+
     this.drawLighthouse();
+    this.drawLighthouseIllumination();
     this.drawComponentStations();
 
     if (this.beaconActive) {
       ctx.save();
       ctx.translate(this.player.x, this.player.y);
       ctx.rotate(this.beaconAngle);
-      const beam = ctx.createLinearGradient(0, 0, 260, 0);
-      beam.addColorStop(0, "rgba(255, 235, 168, 0.58)");
+      const beam = ctx.createLinearGradient(0, 0, 270, 0);
+      beam.addColorStop(0, "rgba(255, 235, 168, 0.56)");
+      beam.addColorStop(0.7, "rgba(255, 235, 168, 0.2)");
       beam.addColorStop(1, "rgba(255, 235, 168, 0)");
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       ctx.fillStyle = beam;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(260, -42);
-      ctx.lineTo(260, 42);
+      ctx.lineTo(270, -44);
+      ctx.lineTo(270, 44);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
       ctx.restore();
     }
 
@@ -1306,222 +1799,394 @@ class LighthouseGame {
       if (!material.collected) this.drawMaterial(material);
     }
     this.drawCollectionEffects();
-
+    this.drawParticles();
     for (const fog of this.foglings) this.drawFogling(fog);
     this.drawKeeper();
     this.drawRain();
     this.drawHazards();
+    this.drawVictoryEffects();
+  }
 
-    if (this.operational) {
-      ctx.save();
-      ctx.translate(this.lighthouse.x, this.lighthouse.y - 52);
-      ctx.rotate(this.beaconAngle + Math.sin(this.elapsed * 0.8) * 0.12);
+  ensureSceneLayers() {
+    if (!this._layers) this._layers = { sky: null, land: null };
+    const makeLayer = () => {
+      const layer = document.createElement("canvas");
+      layer.width = WIDTH;
+      layer.height = HEIGHT;
+      return layer;
+    };
 
-      const lighthouseBeam = ctx.createLinearGradient(0, 0, 420, 0);
-      lighthouseBeam.addColorStop(0, "rgba(255, 238, 170, 0.82)");
-      lighthouseBeam.addColorStop(0.7, "rgba(255, 238, 170, 0.28)");
-      lighthouseBeam.addColorStop(1, "rgba(255, 238, 170, 0)");
-      ctx.fillStyle = lighthouseBeam;
-      ctx.shadowColor = "#fff2ad";
-      ctx.shadowBlur = 24;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(420, -70);
-      ctx.lineTo(420, 70);
-      ctx.closePath();
-      ctx.fill();
-
-      if (this.levelNumber === 2) {
-        ctx.strokeStyle = "rgba(166, 225, 232, 0.75)";
-        ctx.lineWidth = 4;
-        for (let ring = 0; ring < 3; ring++) {
-          ctx.beginPath();
-          ctx.arc(0, 0, 58 + ring * 18 + Math.sin(this.elapsed * 3 + ring) * 5, this.elapsed * (1.1 + ring * 0.18), this.elapsed * (1.1 + ring * 0.18) + 1.15);
-          ctx.stroke();
-        }
-        for (let spark = 0; spark < 12; spark++) {
-          const angle = spark * Math.PI / 6 + this.elapsed * 1.8;
-          const radius = 78 + (spark % 3) * 14;
-          ctx.fillStyle = spark % 2 ? "#fff1a3" : "#8ed4dc";
-          ctx.beginPath();
-          ctx.arc(Math.cos(angle) * radius, Math.sin(angle) * radius, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      ctx.restore();
+    if (!this._layers.sky) {
+      const layer = makeLayer();
+      const target = layer.getContext("2d");
+      const sky = target.createLinearGradient(0, 0, 0, HEIGHT);
+      sky.addColorStop(0, "#09182c");
+      sky.addColorStop(0.52, "#1b4058");
+      sky.addColorStop(0.82, "#4a6671");
+      sky.addColorStop(1, "#071722");
+      target.fillStyle = sky;
+      target.fillRect(0, 0, WIDTH, HEIGHT);
+      this.drawDistantIslands(target);
+      this._layers.sky = layer;
     }
+
+    if (!this._layers.land) {
+      const layer = makeLayer();
+      const target = layer.getContext("2d");
+      this.drawLandmass(target);
+      this.drawEnvironmentalDetails(target);
+      this._layers.land = layer;
+    }
+  }
+
+  drawLandmass(target = ctx) {
+    target.fillStyle = "#153c38";
+    target.beginPath();
+    target.moveTo(0, 350);
+    target.bezierCurveTo(125, 290, 265, 350, 410, 313);
+    target.bezierCurveTo(590, 270, 770, 333, 960, 286);
+    target.lineTo(960, HEIGHT);
+    target.lineTo(0, HEIGHT);
+    target.closePath();
+    target.fill();
+
+    target.fillStyle = "#47705a";
+    target.beginPath();
+    target.ellipse(520, 390, 470, 145, -0.02, 0, Math.PI * 2);
+    target.fill();
+
+    const moss = target.createLinearGradient(50, 260, 920, 500);
+    moss.addColorStop(0, "#365a48");
+    moss.addColorStop(0.5, "#668168");
+    moss.addColorStop(1, "#37584a");
+    target.fillStyle = moss;
+    target.beginPath();
+    target.ellipse(520, 405, 430, 115, -0.02, 0, Math.PI * 2);
+    target.fill();
+
+    target.fillStyle = "rgba(214, 225, 196, 0.08)";
+    target.beginPath();
+    target.ellipse(470, 360, 300, 42, -0.06, 0, Math.PI * 2);
+    target.fill();
   }
 
   drawStormGlow() {
-    const glow = ctx.createRadialGradient(560, 170, 20, 560, 170, 260);
-    glow.addColorStop(0, "rgba(157, 194, 198, 0.16)");
+    const intensity = this.weather?.intensity ?? 0.5;
+    const glow = ctx.createRadialGradient(560, 150, 20, 560, 150, 285);
+    glow.addColorStop(0, `rgba(157, 194, 198, ${0.12 + intensity * 0.07})`);
+    glow.addColorStop(0.62, `rgba(120, 170, 185, ${0.04 + intensity * 0.04})`);
     glow.addColorStop(1, "rgba(157, 194, 198, 0)");
     ctx.fillStyle = glow;
-    ctx.fillRect(300, 0, 520, 340);
+    ctx.fillRect(255, 0, 610, 360);
+
+    const haze = ctx.createLinearGradient(0, 232, 0, 342);
+    haze.addColorStop(0, "rgba(120, 160, 170, 0)");
+    haze.addColorStop(0.7, `rgba(150, 190, 195, ${0.04 + intensity * 0.05})`);
+    haze.addColorStop(1, "rgba(30, 60, 76, 0)");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 232, WIDTH, 110);
+
+    if (this.lightningFlash > 0) {
+      ctx.fillStyle = `rgba(190, 215, 240, ${this.lightningFlash * 0.06})`;
+      ctx.fillRect(0, 0, WIDTH, 342);
+    }
   }
 
   drawClouds() {
-    const drift = (this.elapsed * this.weather.cloudSpeed) % 180;
-    ctx.fillStyle = `rgba(18, 38, 57, ${0.72 + this.weather.intensity * 0.2})`;
-    const clouds = [[-90 + drift, 85, 120], [135 + drift * 0.35, 55, 150], [420 - drift * 0.25, 92, 135], [720 - drift * 0.18, 48, 170]];
-    for (const [x, y, size] of clouds) {
+    const intensity = this.weather?.intensity ?? 0.5;
+    const time = this.visualTime || 0;
+    const shadow = `rgba(7, 19, 32, ${0.5 + intensity * 0.24})`;
+    const body = `rgba(17, 36, 55, ${0.62 + intensity * 0.22})`;
+    const rim = `rgba(146, 181, 196, ${0.06 + intensity * 0.08 + this.lightningFlash * 0.12})`;
+
+    const clouds = [
+      { x: 20, y: 96, size: 180, speed: 8 },
+      { x: 300, y: 58, size: 150, speed: 11 },
+      { x: 590, y: 106, size: 176, speed: 6.5 },
+      { x: 880, y: 50, size: 200, speed: 9.5 },
+      { x: 1140, y: 122, size: 166, speed: 7.4 }
+    ];
+
+    const traceCloud = (x, y, size) => {
       ctx.beginPath();
-      ctx.arc(x, y, size * 0.28, Math.PI, 0);
-      ctx.arc(x + size * 0.32, y - size * 0.11, size * 0.38, Math.PI, 0);
-      ctx.arc(x + size * 0.68, y, size * 0.32, Math.PI, 0);
-      ctx.lineTo(x + size * 0.68, y + size * 0.18);
+      ctx.arc(x, y, size * 0.27, Math.PI, 0);
+      ctx.arc(x + size * 0.3, y - size * 0.12, size * 0.38, Math.PI, 0);
+      ctx.arc(x + size * 0.64, y - size * 0.02, size * 0.33, Math.PI, 0);
+      ctx.arc(x + size * 0.94, y + size * 0.03, size * 0.24, Math.PI, 0);
+      ctx.lineTo(x + size * 0.94, y + size * 0.18);
       ctx.lineTo(x, y + size * 0.18);
       ctx.closePath();
-      ctx.fill();
-    }
+    };
 
-    ctx.fillStyle = "rgba(8, 23, 38, 0.34)";
-    ctx.fillRect(0, 125, WIDTH, 4);
+    const span = WIDTH + 440;
+    const weatherSpeed = (this.weather?.cloudSpeed ?? 12) / 12;
+    ctx.save();
+    for (const cloud of clouds) {
+      const drift = (cloud.x + time * cloud.speed * 4 * weatherSpeed) % span;
+      const x = drift - 220;
+      ctx.fillStyle = shadow;
+      traceCloud(x, cloud.y + 7, cloud.size);
+      ctx.fill();
+      ctx.fillStyle = body;
+      traceCloud(x, cloud.y, cloud.size);
+      ctx.fill();
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(x + cloud.size * 0.3, cloud.y - cloud.size * 0.12, cloud.size * 0.38, Math.PI * 1.08, Math.PI * 1.9);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.fillStyle = "rgba(8, 23, 38, 0.32)";
+    ctx.fillRect(0, 150, WIDTH, 3);
   }
 
   drawMoon() {
     ctx.save();
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.76;
+    const halo = ctx.createRadialGradient(795, 96, 18, 795, 96, 92);
+    halo.addColorStop(0, "rgba(213, 233, 224, 0.26)");
+    halo.addColorStop(1, "rgba(175, 207, 209, 0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(700, 0, 190, 190);
+
     ctx.fillStyle = "#d8e7df";
     ctx.shadowColor = "#afcfd1";
-    ctx.shadowBlur = 26;
+    ctx.shadowBlur = 24;
     ctx.beginPath();
     ctx.arc(795, 96, 31, 0, Math.PI * 2);
     ctx.fill();
+    ctx.shadowBlur = 0;
     ctx.fillStyle = "#b1c7c5";
     ctx.beginPath();
     ctx.arc(805, 88, 7, 0, Math.PI * 2);
     ctx.arc(782, 104, 5, 0, Math.PI * 2);
+    ctx.arc(800, 110, 3.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  drawDistantIslands() {
-    ctx.fillStyle = "#0d2a3c";
-    ctx.beginPath();
-    ctx.moveTo(20, 290);
-    ctx.quadraticCurveTo(85, 228, 150, 290);
-    ctx.quadraticCurveTo(205, 268, 260, 305);
-    ctx.lineTo(260, 350);
-    ctx.lineTo(20, 350);
-    ctx.closePath();
-    ctx.fill();
+  drawDistantIslands(target = ctx) {
+    target.fillStyle = "#0d2a3c";
+    target.beginPath();
+    target.moveTo(20, 290);
+    target.quadraticCurveTo(85, 228, 150, 290);
+    target.quadraticCurveTo(205, 268, 260, 305);
+    target.lineTo(260, 350);
+    target.lineTo(20, 350);
+    target.closePath();
+    target.fill();
 
-    ctx.fillStyle = "#113044";
-    ctx.beginPath();
-    ctx.moveTo(730, 300);
-    ctx.quadraticCurveTo(790, 248, 850, 300);
-    ctx.quadraticCurveTo(910, 278, 950, 315);
-    ctx.lineTo(950, 350);
-    ctx.lineTo(730, 350);
-    ctx.closePath();
-    ctx.fill();
+    target.fillStyle = "#113044";
+    target.beginPath();
+    target.moveTo(730, 300);
+    target.quadraticCurveTo(790, 248, 850, 300);
+    target.quadraticCurveTo(910, 278, 950, 315);
+    target.lineTo(950, 350);
+    target.lineTo(730, 350);
+    target.closePath();
+    target.fill();
 
-    ctx.fillStyle = "rgba(7, 20, 31, 0.7)";
-    ctx.fillRect(70, 270, 4, 25);
-    ctx.beginPath();
-    ctx.moveTo(72, 270);
-    ctx.lineTo(93, 282);
-    ctx.lineTo(72, 288);
-    ctx.closePath();
-    ctx.fill();
+    target.fillStyle = "rgba(7, 20, 31, 0.7)";
+    target.fillRect(70, 270, 4, 25);
+    target.beginPath();
+    target.moveTo(72, 270);
+    target.lineTo(93, 282);
+    target.lineTo(72, 288);
+    target.closePath();
+    target.fill();
+
+    target.strokeStyle = "rgba(120, 160, 170, 0.16)";
+    target.lineWidth = 1;
+    target.beginPath();
+    target.moveTo(20, 291);
+    target.quadraticCurveTo(85, 232, 150, 291);
+    target.moveTo(730, 301);
+    target.quadraticCurveTo(790, 252, 850, 301);
+    target.stroke();
   }
 
   drawOcean() {
+    const intensity = this.weather?.intensity ?? 0.4;
+    const time = this.visualTime || 0;
     const sea = ctx.createLinearGradient(0, 300, 0, HEIGHT);
-    sea.addColorStop(0, "#164a5c");
-    sea.addColorStop(1, "#071522");
+    sea.addColorStop(0, "#1a5062");
+    sea.addColorStop(0.45, "#103d4f");
+    sea.addColorStop(1, "#061320");
     ctx.fillStyle = sea;
-    ctx.fillRect(0, 320, WIDTH, HEIGHT - 320);
+    ctx.fillRect(0, 318, WIDTH, HEIGHT - 318);
 
-    ctx.lineWidth = 2;
-    for (let row = 0; row < 8; row++) {
-      const y = 338 + row * 21;
-      ctx.strokeStyle = `rgba(154, 198, 202, ${0.3 - row * 0.025})`;
+    // Deep swells give the surface volume without adding heavy geometry.
+    for (let band = 0; band < 3; band += 1) {
+      const baseY = 358 + band * 46;
+      const amplitude = 5 + band * 2 + intensity * 4;
+      const speed = 0.7 + band * 0.16;
+      const swell = ctx.createLinearGradient(0, baseY - 16, 0, baseY + 34);
+      swell.addColorStop(0, `rgba(96, 158, 168, ${0.1 - band * 0.02})`);
+      swell.addColorStop(1, "rgba(8, 28, 42, 0)");
+      ctx.fillStyle = swell;
       ctx.beginPath();
-      for (let x = -20; x < WIDTH + 30; x += 30) {
-        const wave = Math.sin(
-          x * 0.035 +
-          this.elapsed * (1.2 + row * 0.08 + this.weather.intensity) +
-          row
-        ) * (3 + this.weather.intensity * 4);
-        ctx.moveTo(x, y + wave);
-        ctx.quadraticCurveTo(x + 12, y - 4 + wave, x + 24, y + wave);
+      ctx.moveTo(-30, baseY);
+      for (let x = -30; x <= WIDTH + 40; x += 26) {
+        const y = baseY
+          + Math.sin(x * 0.017 + time * speed + band) * amplitude
+          + Math.sin(x * 0.006 - time * speed * 0.6) * amplitude * 0.55;
+        ctx.lineTo(x, y);
       }
+      ctx.lineTo(WIDTH + 40, HEIGHT);
+      ctx.lineTo(-30, HEIGHT);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Moon shimmer.
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (let index = 0; index < 9; index += 1) {
+      const y = 328 + index * 18;
+      const wobble = Math.sin(time * 1.25 + index * 0.9) * 12;
+      const width = Math.max(8, 52 - index * 4 + Math.sin(time * 1.8 + index) * 8);
+      ctx.fillStyle = `rgba(206, 226, 220, ${0.12 - index * 0.009})`;
+      ctx.fillRect(795 + wobble - width / 2, y, width, 1.4);
+    }
+    ctx.restore();
+
+    // Drifting wave crests.
+    ctx.lineWidth = 1.7;
+    for (let row = 0; row < 9; row += 1) {
+      const y = 332 + row * 18;
+      const amplitude = 2.4 + intensity * 4 + row * 0.15;
+      const alpha = Math.max(0.04, 0.26 - row * 0.02) * (0.7 + intensity * 0.55);
+      ctx.strokeStyle = `rgba(158, 202, 206, ${alpha})`;
+      ctx.beginPath();
+      for (let x = -24; x < WIDTH + 30; x += 28) {
+        const wave = Math.sin(
+          x * 0.033 + time * (1.1 + row * 0.07 + intensity) + row * 1.3
+        ) * amplitude;
+        if (x === -24) ctx.moveTo(x, y + wave);
+        else ctx.quadraticCurveTo(x - 14, y - amplitude * 0.7 + wave, x, y + wave);
+      }
+      ctx.stroke();
+    }
+
+    // Sparse whitecaps keep the water lively but stay out of the gameplay layer.
+    for (let index = 0; index < 6; index += 1) {
+      const travel = (time * (11 + index * 2.4) + index * 173) % (WIDTH + 160);
+      const x = travel - 80;
+      const y = 366 + (index % 4) * 27 + Math.sin(time * 1.4 + index) * 3;
+      const width = 14 + (index % 3) * 9;
+      ctx.strokeStyle = `rgba(210, 235, 232, ${0.12 + intensity * 0.16})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x - width, y);
+      ctx.quadraticCurveTo(x, y - 4, x + width, y);
       ctx.stroke();
     }
   }
 
   drawShore() {
-    ctx.strokeStyle = "rgba(188, 216, 207, 0.58)";
-    ctx.lineWidth = 5;
+    const time = this.visualTime || 0;
+    const intensity = this.weather?.intensity ?? 0.4;
+    ctx.save();
+    ctx.strokeStyle = `rgba(188, 216, 207, ${0.38 + intensity * 0.2})`;
+    ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.ellipse(520, 405, 450, 128, -0.02, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = "rgba(91, 177, 178, 0.24)";
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
+    for (let ring = 0; ring < 5; ring += 1) {
+      const pulse = Math.sin(time * (1.1 + ring * 0.16) - ring * 0.9);
+      ctx.strokeStyle = `rgba(91, 177, 178, ${0.2 - ring * 0.026})`;
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.ellipse(520, 405, 456 + i * 15, 134 + i * 12, -0.02, 0, Math.PI * 2);
+      ctx.ellipse(
+        520,
+        405,
+        452 + ring * 15 + pulse * 5,
+        130 + ring * 12 + pulse * 3,
+        -0.02,
+        0,
+        Math.PI * 2
+      );
       ctx.stroke();
     }
+
+    ctx.strokeStyle = `rgba(224, 240, 232, ${0.16 + Math.sin(time * 1.6) * 0.05})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(520, 405, 462 + Math.sin(time * 0.9) * 4, 138, -0.02, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  drawEnvironmentalDetails() {
+  drawEnvironmentalDetails(target = ctx) {
     const rocks = [[95, 365, 22], [205, 330, 16], [275, 455, 19], [635, 455, 24], [885, 390, 18], [745, 295, 14]];
     for (const [x, y, r] of rocks) {
-      ctx.fillStyle = "#23383a";
-      ctx.beginPath();
-      ctx.moveTo(x - r, y + r * 0.5);
-      ctx.lineTo(x - r * 0.55, y - r * 0.65);
-      ctx.lineTo(x + r * 0.45, y - r);
-      ctx.lineTo(x + r, y + r * 0.2);
-      ctx.lineTo(x + r * 0.25, y + r * 0.65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "rgba(174, 190, 169, 0.32)";
-      ctx.beginPath();
-      ctx.moveTo(x - r * 0.5, y - r * 0.5);
-      ctx.lineTo(x + r * 0.35, y - r * 0.75);
-      ctx.lineTo(x - r * 0.05, y - r * 0.15);
-      ctx.closePath();
-      ctx.fill();
+      target.fillStyle = "rgba(10, 28, 31, 0.35)";
+      target.beginPath();
+      target.ellipse(x + r * 0.18, y + r * 0.62, r * 0.95, r * 0.32, 0, 0, Math.PI * 2);
+      target.fill();
+
+      target.fillStyle = "#23383a";
+      target.beginPath();
+      target.moveTo(x - r, y + r * 0.5);
+      target.lineTo(x - r * 0.55, y - r * 0.65);
+      target.lineTo(x + r * 0.45, y - r);
+      target.lineTo(x + r, y + r * 0.2);
+      target.lineTo(x + r * 0.25, y + r * 0.65);
+      target.closePath();
+      target.fill();
+      target.fillStyle = "rgba(174, 190, 169, 0.32)";
+      target.beginPath();
+      target.moveTo(x - r * 0.5, y - r * 0.5);
+      target.lineTo(x + r * 0.35, y - r * 0.75);
+      target.lineTo(x - r * 0.05, y - r * 0.15);
+      target.closePath();
+      target.fill();
     }
 
     const grass = [[150, 400], [230, 280], [360, 310], [575, 300], [690, 390], [830, 440]];
     for (const [x, y] of grass) {
-      ctx.strokeStyle = "#78916a";
-      ctx.lineWidth = 3;
+      target.strokeStyle = "rgba(120, 145, 106, 0.9)";
+      target.lineWidth = 3;
       for (let i = -2; i <= 2; i++) {
-        ctx.beginPath();
-        ctx.moveTo(x, y + 8);
-        ctx.quadraticCurveTo(x + i * 5, y - 8, x + i * 7, y - 17);
-        ctx.stroke();
+        target.beginPath();
+        target.moveTo(x, y + 8);
+        target.quadraticCurveTo(x + i * 5, y - 8, x + i * 7, y - 17);
+        target.stroke();
       }
     }
   }
 
   drawRain() {
-    ctx.save();
-    const spacing = 28 - this.weather.intensity * 9;
-    const rainOffset = (this.elapsed * this.weather.rainSpeed) % spacing;
-    const windOffset = this.weather.wind * 0.55;
+    const intensity = this.weather?.intensity ?? 0.4;
+    const count = Math.min(this.activeRainCount || 0, this.rainDrops?.length || 0);
+    if (count > 0) {
+      const wind = this.weather?.wind ?? 20;
+      const alpha = 0.1 + intensity * 0.18;
+      const baseLength = 0.7 + intensity * 0.65;
 
-    ctx.strokeStyle = `rgba(190, 220, 225, ${0.12 + this.weather.intensity * 0.16})`;
-    ctx.lineWidth = 0.8 + this.weather.intensity * 0.7;
-
-    for (let x = -140; x < WIDTH + 140; x += spacing) {
-      for (let y = -60; y < HEIGHT + 60; y += spacing * 1.35) {
-        const rowOffset = (Math.floor(x / spacing) % 3) * spacing * 0.35;
-        const startX = x + rowOffset + rainOffset * 0.08;
-        const startY = y + rainOffset;
+      const drawLayer = (near) => {
         ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.lineTo(startX - windOffset, startY + 10 + this.weather.intensity * 9);
+        for (let index = 0; index < count; index += 1) {
+          const drop = this.rainDrops[index];
+          if ((drop.depth > 0.85) !== near) continue;
+          const length = drop.length * baseLength * (near ? 1.2 : 0.85);
+          const slant = wind * 0.0062 * drop.depth * length;
+          ctx.moveTo(drop.x, drop.y);
+          ctx.lineTo(drop.x - slant, drop.y + length);
+        }
+        ctx.strokeStyle = `rgba(189, 219, 226, ${near ? alpha + 0.05 : alpha * 0.6})`;
+        ctx.lineWidth = near ? 1.15 + intensity * 0.55 : 0.7 + intensity * 0.3;
         ctx.stroke();
-      }
+      };
+
+      ctx.save();
+      ctx.lineCap = "round";
+      drawLayer(false);
+      drawLayer(true);
+      ctx.restore();
     }
 
     if (this.thunderPulse > 0) {
@@ -1530,28 +2195,105 @@ class LighthouseGame {
     }
 
     if (this.lightningFlash > 0) {
-      ctx.fillStyle = `rgba(220, 235, 255, ${this.lightningFlash * 0.22})`;
+      ctx.fillStyle = `rgba(220, 235, 255, ${this.lightningFlash * 0.2})`;
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
-      this.drawLightning();
+    }
+
+    this.drawLightning();
+  }
+
+  drawLightning() {
+    const bolt = this.lightningBolt;
+    if (!bolt) return;
+    const fade = Math.max(0, bolt.timer / bolt.life);
+    const flicker = fade * (0.72 + Math.random() * 0.28);
+
+    const trace = (points, width, color, blur = 0) => {
+      if (!points || points.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let index = 1; index < points.length; index += 1) {
+        ctx.lineTo(points[index].x, points[index].y);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.shadowColor = blur ? "#dcecff" : "transparent";
+      ctx.shadowBlur = blur;
+      ctx.stroke();
+    };
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = flicker;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (const branch of bolt.branches) {
+      trace(branch, 1.5, "rgba(196, 224, 255, 0.72)", 5);
+    }
+    trace(bolt.points, 5, `rgba(180, 216, 255, ${0.22 + bolt.intensity * 0.2})`, 18);
+    trace(bolt.points, 2.6, "#eaf4ff", 12);
+    trace(bolt.points, 1.1, "#ffffff", 0);
+
+    if (bolt.impact) {
+      const radius = 42 + bolt.intensity * 42;
+      const glow = ctx.createRadialGradient(bolt.impact.x, bolt.impact.y, 0, bolt.impact.x, bolt.impact.y, radius);
+      glow.addColorStop(0, `rgba(226, 241, 255, ${0.3 * fade})`);
+      glow.addColorStop(1, "rgba(180, 214, 255, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(bolt.impact.x, bolt.impact.y, radius, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
   }
 
-  drawLightning() {
-    const startX = 690 + Math.sin(this.elapsed * 7) * 90;
+  drawParticles() {
+    const particles = this.particles;
+    if (!particles || particles.length === 0) return;
+
+    const drawPass = (glow) => {
+      for (const particle of particles) {
+        const isGlow = particle.kind === "spark" || particle.kind === "ember";
+        if (isGlow !== glow) continue;
+        const ratio = Math.max(0, Math.min(1, particle.life / particle.maxLife));
+        ctx.globalAlpha = particle.kind === "dust" ? ratio * 0.42 : ratio;
+        ctx.fillStyle = particle.color;
+        ctx.strokeStyle = particle.color;
+
+        if (particle.kind === "spark") {
+          const speed = Math.hypot(particle.vx, particle.vy) || 1;
+          const length = Math.min(9, 2 + speed * 0.035);
+          const nx = particle.vx / speed;
+          const ny = particle.vy / speed;
+          ctx.lineWidth = Math.max(0.6, particle.size * 0.6);
+          ctx.beginPath();
+          ctx.moveTo(particle.x - nx * length, particle.y - ny * length);
+          ctx.lineTo(particle.x, particle.y);
+          ctx.stroke();
+        } else if (particle.kind === "splash") {
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(particle.x, particle.y);
+          ctx.lineTo(particle.x - particle.vx * 0.018, particle.y - Math.abs(particle.vy) * 0.025);
+          ctx.stroke();
+        } else if (particle.kind === "ember") {
+          ctx.beginPath();
+          ctx.arc(particle.x, particle.y, Math.max(0.4, particle.size * (0.45 + ratio * 0.7)), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(particle.x, particle.y, Math.max(0.5, particle.size * (1.4 - ratio * 0.4)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
     ctx.save();
-    ctx.strokeStyle = "rgba(235, 245, 255, 0.92)";
-    ctx.lineWidth = 3;
-    ctx.shadowColor = "#dcecff";
-    ctx.shadowBlur = 18;
-    ctx.beginPath();
-    ctx.moveTo(startX, 0);
-    ctx.lineTo(startX - 28, 62);
-    ctx.lineTo(startX + 8, 118);
-    ctx.lineTo(startX - 18, 175);
-    ctx.lineTo(startX + 20, 230);
-    ctx.stroke();
+    drawPass(false);
+    ctx.globalCompositeOperation = "lighter";
+    drawPass(true);
     ctx.restore();
   }
 
@@ -1560,6 +2302,11 @@ class LighthouseGame {
     const y = this.lighthouse.y;
 
     ctx.save();
+
+    ctx.fillStyle = "rgba(4, 14, 20, 0.32)";
+    ctx.beginPath();
+    ctx.ellipse(x + 4, y + 79, 72, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.fillStyle = "#26383a";
     ctx.beginPath();
@@ -1602,8 +2349,24 @@ class LighthouseGame {
     ctx.beginPath();
     ctx.roundRect(x - 8, y + 41, 16, 27, 8);
     ctx.fill();
-    ctx.fillStyle = "rgba(255, 208, 119, 0.18)";
+
+    const towerReady =
+      this.components.generator.active &&
+      this.components.mechanism.active &&
+      this.components.panel.active;
+    let towerWarmth = towerReady ? 1 : 0.3;
+    if (this.levelNumber === 3 && this.powerState === "interrupted") {
+      towerWarmth *= 0.3 + Math.abs(Math.sin(this.visualTime * 14)) * 0.7;
+    } else if (this.levelNumber === 3 && this.powerState === "warning") {
+      towerWarmth *= 0.6 + Math.abs(Math.sin(this.visualTime * 6)) * 0.4;
+    }
+
+    ctx.fillStyle = `rgba(255, 208, 119, ${0.14 + towerWarmth * 0.3})`;
     ctx.fillRect(x - 4, y + 46, 8, 12);
+    for (const [windowX, windowY] of [[x - 14, y + 33], [x + 14, y + 33], [x - 14, y - 9], [x + 14, y - 9]]) {
+      ctx.fillStyle = `rgba(255, 212, 132, ${0.05 + towerWarmth * 0.28})`;
+      ctx.fillRect(windowX - 2.5, windowY, 5, 8);
+    }
 
     ctx.fillStyle = "#5d7976";
     ctx.beginPath();
@@ -1623,18 +2386,25 @@ class LighthouseGame {
     ctx.fillStyle = "#7a3e38";
     ctx.fillRect(x - 27, y - 69, 54, 7);
 
-    ctx.shadowColor = "rgba(255, 218, 138, 0.9)";
-   
-
-    const lighthouseRestored =
-      this.components.generator.active &&
-      this.components.mechanism.active &&
-      this.components.panel.active;
-    ctx.shadowBlur = lighthouseRestored ? 24 : 8;
-    ctx.fillStyle = lighthouseRestored ? "#fff3aa" : "#b9ae78";
+    const glass = ctx.createLinearGradient(x - 18, y - 59, x + 18, y - 43);
+    glass.addColorStop(0, `rgba(255, 236, 178, ${0.14 + towerWarmth * 0.34})`);
+    glass.addColorStop(1, `rgba(214, 210, 160, ${0.08 + towerWarmth * 0.22})`);
+    ctx.fillStyle = glass;
     ctx.fillRect(x - 18, y - 59, 36, 16);
-    ctx.shadowBlur = 0;
 
+    const lampX = x + Math.cos(this.lighthouseSpin * 2) * 9;
+    const lampRadius = 3.2 + Math.sin(this.lighthouseSpin * 3) * 0.8;
+    ctx.shadowColor = "rgba(255, 224, 145, 0.9)";
+    ctx.shadowBlur = towerReady ? 24 : 8;
+    ctx.fillStyle = towerReady ? WARM_LIGHT : "#c8bd86";
+    ctx.beginPath();
+    ctx.arc(lampX, y - 51, lampRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + towerWarmth * 0.45})`;
+    ctx.beginPath();
+    ctx.arc(lampX, y - 51, lampRadius * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
 
     ctx.strokeStyle = "#20383b";
     ctx.lineWidth = 3;
@@ -1670,21 +2440,139 @@ class LighthouseGame {
     ctx.restore();
   }
 
+  drawLighthouseIllumination() {
+    const x = this.lighthouse.x;
+    const y = this.lighthouse.y - 51;
+    const ready =
+      this.components.generator.active &&
+      this.components.mechanism.active &&
+      this.components.panel.active;
+    const operational = Boolean(this.operational);
+    if (!ready && !operational && this.activationFx.lighthouse <= 0) return;
+
+    let strength = operational ? 1 : ready ? 0.42 : 0;
+    if (this.levelNumber === 3 && this.powerState === "interrupted") {
+      strength *= 0.25 + Math.abs(Math.sin(this.visualTime * 12)) * 0.75;
+    } else if (this.levelNumber === 3 && this.powerState === "warning") {
+      strength *= 0.55 + Math.abs(Math.sin(this.visualTime * 5)) * 0.45;
+    }
+    const activation = this.activationFx.lighthouse || 0;
+    strength = Math.min(1.2, strength + activation * 0.55);
+    if (strength <= 0.02) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    const pool = ctx.createRadialGradient(x, this.lighthouse.y + 48, 4, x, this.lighthouse.y + 48, 130);
+    pool.addColorStop(0, `rgba(255, 226, 150, ${0.12 * strength})`);
+    pool.addColorStop(1, "rgba(255, 226, 150, 0)");
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.ellipse(x, this.lighthouse.y + 48, 130, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const halo = ctx.createRadialGradient(x, y, 3, x, y, 78);
+    halo.addColorStop(0, `rgba(255, 241, 184, ${0.34 * strength})`);
+    halo.addColorStop(0.5, `rgba(255, 225, 145, ${0.14 * strength})`);
+    halo.addColorStop(1, "rgba(255, 225, 145, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, 78, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (operational) {
+      for (const offset of [0, Math.PI]) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(this.lighthouseSpin + offset);
+        const beam = ctx.createLinearGradient(0, 0, 520, 0);
+        beam.addColorStop(0, `rgba(255, 238, 170, ${0.26 * strength})`);
+        beam.addColorStop(0.6, `rgba(255, 238, 170, ${0.12 * strength})`);
+        beam.addColorStop(1, "rgba(255, 238, 170, 0)");
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(520, -72);
+        ctx.lineTo(520, 72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (activation > 0) {
+      const progress = 1 - activation / 1.5;
+      ctx.strokeStyle = `rgba(255, 235, 170, ${activation * 0.45})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, 24 + progress * 125, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (operational && this.levelNumber === 2) {
+      ctx.strokeStyle = "rgba(166, 225, 232, 0.55)";
+      ctx.lineWidth = 3;
+      for (let ring = 0; ring < 3; ring += 1) {
+        const start = this.visualTime * (1.1 + ring * 0.18);
+        ctx.beginPath();
+        ctx.arc(x, y, 54 + ring * 18 + Math.sin(this.visualTime * 3 + ring) * 5, start, start + 1.1);
+        ctx.stroke();
+      }
+      for (let spark = 0; spark < 10; spark += 1) {
+        const angle = spark * Math.PI / 5 + this.visualTime * 1.6;
+        const radius = 72 + (spark % 3) * 13;
+        ctx.fillStyle = spark % 2 ? "#fff1a3" : "#8ed4dc";
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
   drawComponentStations() {
     const stations = [
       { key: "generator", type: "generator" },
       { key: "mechanism", type: "mechanism" },
       { key: "panel", type: "panel" }
     ];
+    const time = this.visualTime || 0;
 
     for (const station of stations) {
       const component = this.components[station.key];
       const nearby = this.activeComponent === station.key;
+      const repairing = this.repairFx.active && this.repairFx.key === station.key;
+      const activation = this.activationFx[station.key] || 0;
+      const shake = repairing ? Math.sin(time * 38) * 1.1 : 0;
 
       ctx.save();
-      ctx.translate(component.x, component.y);
+      ctx.translate(component.x + shake, component.y + (repairing ? Math.sin(time * 31) * 0.7 : 0));
 
-      ctx.strokeStyle = nearby ? "rgba(255, 224, 143, 0.92)" : "rgba(166, 202, 198, 0.38)";
+      ctx.fillStyle = "rgba(4, 14, 20, 0.24)";
+      ctx.beginPath();
+      ctx.ellipse(0, 27, 32, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (activation > 0) {
+        const progress = 1 - activation / 1.25;
+        ctx.strokeStyle = `rgba(255, 235, 170, ${Math.max(0, activation) * 0.55})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 22 + progress * 78, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (component.repaired) {
+        const idlePulse = 0.28 + Math.sin(time * 2.4 + station.key.length) * 0.1;
+        ctx.strokeStyle = `rgba(180, 234, 196, ${idlePulse})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, component.radius + 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = nearby ? "rgba(255, 224, 143, 0.94)" : "rgba(166, 202, 198, 0.34)";
       ctx.lineWidth = nearby ? 3 : 2;
       ctx.setLineDash([7, 6]);
       ctx.beginPath();
@@ -1692,47 +2580,140 @@ class LighthouseGame {
       ctx.stroke();
       ctx.setLineDash([]);
 
+      if (nearby && repairing) {
+        ctx.strokeStyle = "rgba(255, 235, 170, 0.7)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, component.radius - 5, time * 4, time * 4 + 1.1);
+        ctx.stroke();
+      }
+
       if (station.type === "generator") {
-        ctx.fillStyle = component.repaired ? "#4d8067" : "#51484a";
+        const body = ctx.createLinearGradient(-24, -18, 24, 18);
+        body.addColorStop(0, component.repaired ? "#5c9275" : "#5b4f51");
+        body.addColorStop(1, component.repaired ? "#376c55" : "#3c3235");
+        ctx.fillStyle = body;
         ctx.beginPath();
         ctx.roundRect(-24, -18, 48, 36, 5);
         ctx.fill();
+
         ctx.fillStyle = component.repaired ? "#76c997" : "#7a6662";
         ctx.beginPath();
         ctx.arc(-8, 0, 8, 0, Math.PI * 2);
         ctx.arc(10, 0, 8, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#1a2c31";
-        ctx.beginPath();
-        ctx.arc(-8, 0, 3, 0, Math.PI * 2);
-        ctx.arc(10, 0, 3, 0, Math.PI * 2);
-        ctx.fill();
+
+        const rotorAngle = time * (component.repaired ? (activation > 0 ? 18 : 7) : 0);
+        ctx.strokeStyle = component.repaired ? "#204c3b" : "#2a2426";
+        ctx.lineWidth = 2;
+        for (const rotorX of [-8, 10]) {
+          ctx.beginPath();
+          for (let spoke = 0; spoke < 3; spoke += 1) {
+            const angle = rotorAngle + spoke * Math.PI * 2 / 3;
+            ctx.moveTo(rotorX, 0);
+            ctx.lineTo(rotorX + Math.cos(angle) * 6, Math.sin(angle) * 6);
+          }
+          ctx.stroke();
+        }
+
+        if (component.repaired || activation > 0) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = `rgba(164, 238, 194, ${0.24 + activation * 0.4})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-14, -15);
+          for (let step = 1; step <= 5; step += 1) {
+            const t = step / 5;
+            ctx.lineTo(-14 + t * 28, -15 + Math.sin(time * 22 + step * 2.4) * 5);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (station.type === "mechanism") {
+        const gearAngle = time * (component.repaired ? (activation > 0 ? 8 : 2.1) : 0.15);
+        ctx.save();
+        ctx.rotate(gearAngle);
         ctx.fillStyle = component.repaired ? "#d9c66f" : "#596268";
         ctx.beginPath();
-        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        for (let tooth = 0; tooth < 10; tooth += 1) {
+          const angle = tooth * Math.PI / 5;
+          const inner = 15;
+          const outer = 20;
+          ctx.lineTo(Math.cos(angle - 0.12) * inner, Math.sin(angle - 0.12) * inner);
+          ctx.lineTo(Math.cos(angle) * outer, Math.sin(angle) * outer);
+          ctx.lineTo(Math.cos(angle + 0.12) * inner, Math.sin(angle + 0.12) * inner);
+        }
+        ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = component.repaired ? "#fff2a6" : "#26383d";
-        ctx.lineWidth = 4;
+        ctx.fillStyle = component.repaired ? "#8f7f3f" : "#3b4449";
         ctx.beginPath();
-        ctx.arc(0, 0, 10, this.elapsed * (component.repaired ? 4 : 0), this.elapsed * (component.repaired ? 4 : 0) + 1.6);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = component.repaired ? "#3e735f" : "#4c5156";
-        ctx.fillRect(-22, -20, 44, 40);
-        ctx.fillStyle = component.repaired ? "#86df9c" : "#7a7e7a";
-        ctx.fillRect(-14, -12, 28, 8);
-        for (let i = -10; i <= 10; i += 10) {
-          ctx.fillStyle = component.repaired ? "#b8efc1" : "#b15e54";
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = component.repaired ? "#fff2a6" : "#788288";
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.strokeStyle = component.repaired ? "rgba(255, 242, 166, 0.6)" : "rgba(38, 56, 61, 0.8)";
+        ctx.lineWidth = 2;
+        for (let spoke = 0; spoke < 3; spoke += 1) {
+          const angle = gearAngle + spoke * Math.PI * 2 / 3;
           ctx.beginPath();
-          ctx.arc(i, 8, 3, 0, Math.PI * 2);
+          ctx.moveTo(Math.cos(angle) * 8, Math.sin(angle) * 8);
+          ctx.lineTo(Math.cos(angle) * 15, Math.sin(angle) * 15);
+          ctx.stroke();
+        }
+      } else {
+        const body = ctx.createLinearGradient(-22, -20, 22, 20);
+        body.addColorStop(0, component.repaired ? "#4b8a70" : "#565c60");
+        body.addColorStop(1, component.repaired ? "#2f6550" : "#3b4043");
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.roundRect(-22, -20, 44, 40, 4);
+        ctx.fill();
+
+        ctx.fillStyle = component.repaired ? "#86df9c" : "#777d78";
+        ctx.fillRect(-14, -12, 28, 8);
+        if (component.repaired) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = "rgba(168, 246, 194, 0.6)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          for (let point = 0; point < 12; point += 1) {
+            const px = -13 + point * 2.3;
+            const py = -8 + Math.sin(time * 7 + point * 0.8) * 2.4;
+            if (point === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        for (let index = 0; index < 5; index += 1) {
+          const lightOn = component.repaired
+            ? (Math.sin(time * 4 + index * 1.3) > -0.35)
+            : index % 2 === 0;
+          ctx.fillStyle = component.repaired
+            ? (lightOn ? "#b8efc1" : "#4d7a5b")
+            : "#b15e54";
+          ctx.beginPath();
+          ctx.arc(-8 + index * 4.2, 9, 1.8, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
       if (!component.repaired) {
-        ctx.strokeStyle = "#e5b66d";
-        ctx.lineWidth = 5;
+        const progressPulse = repairing ? 0.85 + Math.sin(time * 12) * 0.15 : 0.72;
+        ctx.strokeStyle = `rgba(60, 48, 36, ${progressPulse})`;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, component.radius + 12, 17, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(229, 182, 109, ${progressPulse})`;
+        ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.arc(0, component.radius + 12, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * component.progress / 100);
         ctx.stroke();
@@ -1884,19 +2865,34 @@ class LighthouseGame {
   }
 
   drawMaterial(material) {
-    const colors = {
-      metal: "#c98255",
-      electrical: "#9fb1b4",
-      mechanical: "#82cfac",
-      energy: "#f2b95c"
-    };
-    const color = colors[material.type] || "#dce9e4";
+    const color = RESOURCE_COLORS[material.type] || "#dce9e4";
+    const bob = Math.sin(material.pulse) * 2.2;
+    const pulse = 0.82 + Math.sin(material.pulse * 1.7) * 0.14;
 
     ctx.save();
-    ctx.translate(material.x, material.y);
-    ctx.rotate(material.pulse * 0.12);
+    ctx.fillStyle = "rgba(4, 14, 20, 0.2)";
+    ctx.beginPath();
+    ctx.ellipse(material.x, material.y + 16, 10, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(material.x, material.y + bob);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, 27);
+    halo.addColorStop(0, `${color}99`);
+    halo.addColorStop(0.6, `${color}33`);
+    halo.addColorStop(1, `${color}00`);
+    ctx.fillStyle = halo;
+    ctx.globalAlpha = 0.55 * pulse;
+    ctx.beginPath();
+    ctx.arc(0, 0, 27, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.rotate(Math.sin(material.pulse * 0.5) * 0.14);
     ctx.shadowColor = color;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 10 + pulse * 8;
     ctx.fillStyle = color;
 
     if (material.type === "energy") {
@@ -1908,10 +2904,18 @@ class LighthouseGame {
       ctx.lineTo(-11, -5);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = "#fff3c4";
+      ctx.beginPath();
+      ctx.moveTo(1, -7);
+      ctx.lineTo(5, -1);
+      ctx.lineTo(2, 6);
+      ctx.lineTo(-2, 0);
+      ctx.closePath();
+      ctx.fill();
     } else if (material.type === "mechanical") {
       ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const angle = i * Math.PI / 4;
+      for (let i = 0; i < 10; i++) {
+        const angle = i * Math.PI / 5;
         const radius = i % 2 === 0 ? 14 : 10;
         const x = Math.cos(angle) * radius;
         const y = Math.sin(angle) * radius;
@@ -1919,8 +2923,14 @@ class LighthouseGame {
       }
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = "#2f5d4a";
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+      ctx.fill();
     } else if (material.type === "electrical") {
-      ctx.fillRect(-5, -14, 10, 28);
+      ctx.beginPath();
+      ctx.roundRect(-5, -14, 10, 28, 2);
+      ctx.fill();
       ctx.fillStyle = "#d7e5a3";
       ctx.fillRect(-8, -10, 16, 4);
       ctx.fillRect(-8, 6, 16, 4);
@@ -1933,79 +2943,351 @@ class LighthouseGame {
       ctx.lineTo(-13, -5);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = "rgba(255, 236, 196, 0.5)";
+      ctx.beginPath();
+      ctx.moveTo(-2, -10);
+      ctx.lineTo(6, -3);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.restore();
 
-    for (const effect of this.collectionEffects) {
-      if (effect.type !== material.type) continue;
-      const progress = 1 - effect.timer / 0.75;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, effect.timer / 0.75);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(effect.x, effect.y, 12 + progress * 28, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    ctx.save();
+    ctx.translate(material.x, material.y + bob);
+    ctx.rotate(material.pulse * 0.8);
+    ctx.strokeStyle = `${color}cc`;
+    ctx.lineWidth = 1.2;
+    ctx.globalAlpha = pulse;
+    const glint = 8;
+    ctx.beginPath();
+    ctx.moveTo(glint, 0);
+    ctx.lineTo(glint + 3, 0);
+    ctx.moveTo(-glint, 0);
+    ctx.lineTo(-glint - 3, 0);
+    ctx.moveTo(0, glint);
+    ctx.lineTo(0, glint + 3);
+    ctx.moveTo(0, -glint);
+    ctx.lineTo(0, -glint - 3);
+    ctx.stroke();
+    ctx.restore();
   }
 
   drawCollectionEffects() {
-    const colors = { metal: "#c98255", electrical: "#9fb1b4", mechanical: "#82cfac", energy: "#f2b95c" };
-    for ( const effect of this.collectionEffects) {
+    for (const effect of this.collectionEffects) {
+      const color = RESOURCE_COLORS[effect.type] || "#dce9e4";
       const progress = 1 - effect.timer / 0.75;
+      const alpha = Math.max(0, Math.min(1, effect.timer / 0.75));
+
       ctx.save();
       ctx.translate(effect.x, effect.y);
-      ctx.globalAlpha = Math.max(0, effect.timer / 0.75);
-      ctx.fillStyle = colors[effect.type] || "#dce9e4";
-      ctx.font = "700 12px Trebuchet MS";
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha * 0.8;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 + progress * 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8 + progress * 54, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.rotate(progress * Math.PI * 1.4);
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = "#fff6d4";
+      ctx.lineWidth = 1.4;
+      for (let ray = 0; ray < 4; ray += 1) {
+        const angle = ray * Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(angle) * (16 + progress * 18), Math.sin(angle) * (16 + progress * 18));
+        ctx.lineTo(Math.cos(angle) * (23 + progress * 22), Math.sin(angle) * (23 + progress * 22));
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(effect.x + Math.sin(progress * 4) * 4, effect.y);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.font = "700 13px Trebuchet MS";
       ctx.textAlign = "center";
-      ctx.fillText("+1", 0, -18 - progress * 24);
+      ctx.shadowColor = "rgba(4, 14, 20, 0.7)";
+      ctx.shadowBlur = 4;
+      ctx.fillText("+1", 0, -18 - progress * 26);
       ctx.restore();
     }
   }
 
   drawFogling(fog) {
+    const time = this.visualTime || 0;
     ctx.save();
-    ctx.translate(fog.x, fog.y);
-    ctx.globalAlpha = 0.82;
-    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, fog.radius * 1.8);
-    glow.addColorStop(0, "rgba(214, 235, 232, 0.95)");
-    glow.addColorStop(0.55, "rgba(155, 194, 194, 0.58)");
-    glow.addColorStop(1, "rgba(155, 194, 194, 0)");
-    ctx.fillStyle = glow;
+    ctx.translate(fog.x, fog.y + Math.sin(time * 2.2 + fog.x * 0.02) * 2);
+    ctx.globalCompositeOperation = "lighter";
+
+    for (let layer = 0; layer < 3; layer += 1) {
+      const radius = fog.radius * (1.35 + layer * 0.3);
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, radius);
+      glow.addColorStop(0, `rgba(214, 235, 232, ${0.34 - layer * 0.08})`);
+      glow.addColorStop(0.5, `rgba(155, 194, 194, ${0.2 - layer * 0.05})`);
+      glow.addColorStop(1, "rgba(155, 194, 194, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = "rgba(205, 235, 230, 0.28)";
+    ctx.lineWidth = 1.4;
+    for (let wisp = 0; wisp < 3; wisp += 1) {
+      const start = time * 1.6 + wisp * Math.PI * 2 / 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, fog.radius * (1.05 + wisp * 0.18), start, start + 1.3);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "rgba(228, 245, 242, 0.86)";
     ctx.beginPath();
-    ctx.arc(0, 0, fog.radius * 1.8, 0, Math.PI * 2);
+    ctx.arc(0, 0, fog.radius * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(80, 118, 120, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(-fog.radius * 0.22, -fog.radius * 0.12, 1.7, 2.3, 0, 0, Math.PI * 2);
+    ctx.ellipse(fog.radius * 0.22, -fog.radius * 0.12, 1.7, 2.3, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
   drawKeeper() {
     const p = this.player;
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    if (p.damageFlash > 0) ctx.globalAlpha = 0.45 + Math.sin(this.elapsed * 30) * 0.25;
+    const time = this.visualTime || 0;
+    const moving = p.moving && Math.hypot(p.vx, p.vy) > 20;
+    const phase = p.walkPhase || 0;
+    const facing = p.facing >= 0 ? 1 : -1;
+    const bob = moving ? Math.abs(Math.sin(phase * 2)) * 1.6 : Math.sin(time * 2) * 0.6;
+    const stride = moving ? Math.sin(phase) * 4.2 : 0;
+    const repairing = Boolean(this.repairFx?.active);
 
-    ctx.fillStyle = "#2d3d42";
+    ctx.save();
+    ctx.translate(p.x, p.y + 15);
+    ctx.scale(1, 0.36);
+    const shadow = ctx.createRadialGradient(0, 0, 2, 0, 0, 19);
+    shadow.addColorStop(0, "rgba(3, 10, 16, 0.5)");
+    shadow.addColorStop(1, "rgba(3, 10, 16, 0)");
+    ctx.fillStyle = shadow;
     ctx.beginPath();
-    ctx.ellipse(0, 10, 10, 14, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+
+    if (this.beaconActive) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const aura = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 42);
+      aura.addColorStop(0, "rgba(255, 236, 170, 0.22)");
+      aura.addColorStop(1, "rgba(255, 236, 170, 0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(p.x, p.y - bob);
+    if (p.damageFlash > 0) {
+      ctx.globalAlpha = 0.55 + Math.sin(time * 40) * 0.3;
+    }
+    ctx.scale(facing, 1);
+
+    ctx.strokeStyle = "#1b2b31";
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-3.5, 6);
+    ctx.lineTo(-3.5 + stride, 17);
+    ctx.moveTo(3.5, 6);
+    ctx.lineTo(3.5 - stride, 17);
+    ctx.stroke();
+    ctx.fillStyle = "#223338";
+    ctx.beginPath();
+    ctx.ellipse(-3.5 + stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(3.5 - stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const coat = ctx.createLinearGradient(-10, -4, 10, 14);
+    coat.addColorStop(0, "#3d565b");
+    coat.addColorStop(0.55, "#2c4046");
+    coat.addColorStop(1, "#1e3036");
+    ctx.fillStyle = coat;
+    ctx.strokeStyle = "#14242a";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-8, -3);
+    ctx.quadraticCurveTo(-11, 6, -9.5, 13);
+    ctx.quadraticCurveTo(-2, 16, 0, 15);
+    ctx.quadraticCurveTo(2, 16, 9.5, 13);
+    ctx.quadraticCurveTo(11, 6, 8, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(150, 185, 185, 0.26)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-4, -2);
+    ctx.lineTo(-3, 11);
+    ctx.stroke();
+
+    const armSwing = moving ? -stride * 0.8 : 0;
+    if (repairing) {
+      ctx.strokeStyle = "#2b4147";
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(4, -1);
+      ctx.lineTo(10, 6);
+      ctx.stroke();
+      ctx.strokeStyle = "#d8b46a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(10, 6);
+      ctx.lineTo(14, 10);
+      ctx.stroke();
+      ctx.fillStyle = Math.sin(time * 30) > 0 ? "#fff1a3" : "#e5b66d";
+      ctx.beginPath();
+      ctx.arc(14, 10, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.beaconActive) {
+      ctx.strokeStyle = "#2b4147";
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(-5, -1);
+      ctx.lineTo(-9, -8);
+      ctx.moveTo(5, -1);
+      ctx.lineTo(9, -8);
+      ctx.stroke();
+      ctx.fillStyle = "#e2b78b";
+      ctx.beginPath();
+      ctx.arc(-9, -9, 2.2, 0, Math.PI * 2);
+      ctx.arc(9, -9, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = "#2b4147";
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -1);
+      ctx.lineTo(-7 + armSwing, 9);
+      ctx.moveTo(6, -1);
+      ctx.lineTo(7 + armSwing, 9);
+      ctx.stroke();
+      ctx.fillStyle = "#e2b78b";
+      ctx.beginPath();
+      ctx.arc(-7 + armSwing, 10, 2.2, 0, Math.PI * 2);
+      ctx.arc(7 + armSwing, 10, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#d6a35c";
+    ctx.beginPath();
+    ctx.roundRect(-7, -5, 14, 4, 2);
+    ctx.fill();
+    const flutter = Math.sin(time * 6 + facing) * 1.6;
+    ctx.strokeStyle = "#e0b06a";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-5, -3);
+    ctx.quadraticCurveTo(-12, flutter, -13.5, 6 + flutter);
+    ctx.stroke();
 
     ctx.fillStyle = "#e2b78b";
     ctx.beginPath();
-    ctx.arc(0, -7, 8, 0, Math.PI * 2);
+    ctx.arc(0, -10, 6.8, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.fillStyle = "#d9d1bd";
     ctx.beginPath();
-    ctx.arc(0, -12, 9, Math.PI, Math.PI * 2);
+    ctx.arc(0, -13, 7.6, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.lineTo(6.5, -9);
+    ctx.lineTo(-6.2, -9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#b9ae97";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-7, -9.5);
+    ctx.lineTo(7.5, -9.5);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(90, 60, 45, 0.55)";
+    ctx.beginPath();
+    ctx.arc(4, -10.5, 0.9, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#d6a35c";
-    ctx.fillRect(p.facing > 0 ? 5 : -9, -2, 4, 13);
+    if (!repairing && !this.beaconActive) {
+      ctx.fillStyle = "rgba(255, 220, 140, 0.9)";
+      ctx.beginPath();
+      ctx.arc(8 + armSwing, 11, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    if (p.invulnerable > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(255, 236, 170, ${0.14 + Math.abs(Math.sin(time * 12)) * 0.2})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2, 18, 22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawVictoryEffects() {
+    const victory = this.victoryFx;
+    if (!victory || victory.timer <= 0) return;
+    const total = this.reducedMotion ? 1.4 : 3.4;
+    const progress = 1 - victory.timer / total;
+    const strength = Math.min(1, victory.timer / 1.2);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    const warm = ctx.createRadialGradient(WIDTH / 2, 280, 40, WIDTH / 2, 280, 620);
+    warm.addColorStop(0, `rgba(255, 222, 150, ${0.08 * strength})`);
+    warm.addColorStop(0.6, `rgba(255, 210, 130, ${0.03 * strength})`);
+    warm.addColorStop(1, "rgba(255, 210, 130, 0)");
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    const x = this.lighthouse.x;
+    const y = this.lighthouse.y - 51;
+    for (let ray = 0; ray < 12; ray += 1) {
+      const angle = ray * Math.PI / 6 + progress * 0.7;
+      const length = 180 + (ray % 3) * 90;
+      ctx.strokeStyle = `rgba(255, 233, 168, ${0.05 * strength})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(angle) * 26, y + Math.sin(angle) * 26);
+      ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+      ctx.stroke();
+    }
+
+    for (let ring = 0; ring < 3; ring += 1) {
+      const phase = (progress * 1.6 + ring * 0.33) % 1;
+      const radius = 24 + phase * 250;
+      ctx.strokeStyle = `rgba(255, 235, 170, ${(1 - phase) * 0.16 * strength})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     ctx.restore();
   }
+
 
   updateBrokenBeaconSystems(dt) {
     if (this.levelNumber !== 3) return;
@@ -2211,6 +3493,7 @@ function gameLoop(timestamp) {
   const dt = Math.min((timestamp - game.lastTime) / 1000 || 0, 0.033);
   game.lastTime = timestamp;
   game.update(dt);
+  if (typeof game.updateVisuals === "function") game.updateVisuals(dt);
   if (typeof game.updateHud === "function") game.updateHud();
   if (game.elapsed >= game.levelDuration && game.state === GameState.PLAYING) game.state = GameState.LOSE;
   game.render();

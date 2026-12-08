@@ -98,7 +98,10 @@
         sfx: settings.sfx
       });
     }
-    if (typeof game !== "undefined" && game) game.soundEnabled = settings.sound;
+    if (typeof game !== "undefined" && game) {
+      game.soundEnabled = settings.sound;
+      game.reducedMotion = settings.reducedMotion;
+    }
 
     const shell = document.querySelector(".game-shell");
     shell?.classList.toggle("reduced-motion", settings.reducedMotion);
