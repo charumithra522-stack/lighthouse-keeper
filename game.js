@@ -70,6 +70,7 @@ class LighthouseGame {
 
   reset() {
     this.elapsed = 0;
+    this.lastTime = 0;
     this.levelNumber = 1;
     this.levelDuration = 600;
     this.runId = (this.runId || 0) + 1;
@@ -78,6 +79,9 @@ class LighthouseGame {
     this.starRating = 0;
     this.finalResult = null;
     this.finalScoreRecorded = false;
+    keys.clear();
+    this._repairing = false;
+    this._repairKey = null;
     this.rewardLedger = Scoring && typeof Scoring.createScoreLedger === "function"
       ? Scoring.createScoreLedger()
       : null;
@@ -281,6 +285,7 @@ class LighthouseGame {
   }
 
   updateVisuals(dt) {
+    if (this.state !== GameState.PLAYING) return;
     dt = Math.max(0, Math.min(dt, 0.05));
     if (!Number.isFinite(dt)) return;
 
@@ -1109,90 +1114,41 @@ class LighthouseGame {
   pause() {
     if (this.state !== GameState.PLAYING) return;
     this.state = GameState.PAUSED;
+    this.lastTime = performance.now();
+    keys.clear();
     this._repairing = false;
     this._repairKey = null;
     this.repairFx.active = false;
+    this.__beaconSoundOn = false;
+    GameAudio?.repairStop?.();
+    GameAudio?.beaconStop?.();
     GameAudio?.pause?.();
   }
 
   resume() {
     if (this.state !== GameState.PAUSED) return;
+    this.lastTime = performance.now();
+    keys.clear();
     this.state = GameState.PLAYING;
     GameAudio?.resume?.();
   }
 
-  togglePause() {
-    if (this.state === GameState.PLAYING) this.pause();
-    else if (this.state === GameState.PAUSED) this.resume();
-  }
-
-  isOnIsland(x, y, radius = 15) {
-    const islandX = (x - 520) / 440;
-    const islandY = (y - 405) / 125;
-    return islandX * islandX + islandY * islandY <= 1;
-  }
-
-  collidesWithEnvironment(x, y, radius) {
-    const rocks = [[95, 365, 22], [205, 330, 16], [275, 455, 19], [635, 455, 24], [885, 390, 18], [745, 295, 14]];
-
-    for (const [rx, ry, rr] of rocks) {
-      if (Math.hypot(x - rx, y - ry) < radius + rr * 0.72) return true;
-    }
-
-    if (Math.hypot(x - this.lighthouse.x, y - this.lighthouse.y) < radius + 48) return true;
-    return false;
-  }
-
-  movePlayer(player, dx, dy) {
-    const nextX = player.x + dx;
-    if (
-      this.isOnIsland(nextX, player.y, player.radius) &&
-      !this.collidesWithEnvironment(nextX, player.y, player.radius)
-    ) {
-      player.x = nextX;
+  endGame(reason = "health") {
+    if (this.state === GameState.LOSE || this.state === GameState.WIN) return;
+    if (reason === "timer") {
+      this.elapsed = Math.max(this.elapsed, this.levelDuration);
     } else {
-      player.vx = 0;
+      this.player.health = 0;
     }
-
-    const nextY = player.y + dy;
-    if (
-      this.isOnIsland(player.x, nextY, player.radius) &&
-      !this.collidesWithEnvironment(player.x, nextY, player.radius)
-    ) {
-      player.y = nextY;
-    } else {
-      player.vy = 0;
-    }
-
-    player.x = Math.max(player.radius + 18, Math.min(WIDTH - player.radius - 18, player.x));
-    player.y = Math.max(player.radius + 18, Math.min(HEIGHT - player.radius - 18, player.y));
-  }
-
-  takeDamage(amount, sourceX, sourceY, knockback = 210) {
-    const p = this.player;
-    if (p.invulnerable > 0 || this.state !== GameState.PLAYING) return false;
-
-    p.health = Math.max(0, p.health - amount);
-    p.invulnerable = 1.35;
-    p.hitCooldown = 1.35;
-    p.damageFlash = 0.38;
-    GameAudio?.damage?.();
-
-    const dx = p.x - sourceX;
-    const dy = p.y - sourceY;
-    const distance = Math.hypot(dx, dy) || 1;
-    p.knockbackX = dx / distance * knockback;
-    p.knockbackY = dy / distance * knockback;
-
-    p.vx = p.knockbackX;
-    p.vy = p.knockbackY;
-
-    if (p.health <= 0) {
-      p.health = 0;
-      this.state = GameState.LOSE;
-    }
-    return true;
-
+    this.state = GameState.LOSE;
+    keys.clear();
+    this._repairing = false;
+    this._repairKey = null;
+    this.repairFx.active = false;
+    this.__beaconSoundOn = false;
+    GameAudio?.repairStop?.();
+    GameAudio?.beaconStop?.();
+    GameAudio?.gameOver?.();
   }
 
   updatePlayerProtection(dt) {
@@ -1215,6 +1171,11 @@ class LighthouseGame {
     if (this.state !== GameState.PLAYING) return;
 
     this.elapsed += dt;
+    if (this.elapsed >= this.levelDuration) {
+      this.endGame("timer");
+      return;
+    }
+
     this.updateWeather(dt);
     const p = this.player;
 
@@ -1622,8 +1583,7 @@ class LighthouseGame {
           hazard.ocean.phase = "warning";
           hazard.ocean.phaseTimer = this.levelNumber === 3
             ? (hazard.ocean.warningDuration || 2.2)
-            : (this.levelNumber === 2 ? 2.2 : 3.0);
-          hazard.ocean.side = hazard.ocean.side === "left" ? "right" : "left";
+            : 2.2;
         }
       }
 
@@ -1665,11 +1625,6 @@ class LighthouseGame {
           hazard.lightning.phase = "warning";
           hazard.lightning.phaseTimer = 2.4;
           if (this.levelNumber === 3 && Array.isArray(hazard.lightning.points)) {
-            hazard.lightning.pointIndex = (hazard.lightning.pointIndex + 1) % hazard.lightning.points.length;
-            [hazard.lightning.x, hazard.lightning.y] = hazard.lightning.points[hazard.lightning.pointIndex];
-          } else {
-            let nextX = 220 + Math.random() * 520;
-            let nextY = 290 + Math.random() * 150;
             if (Math.hypot(nextX - this.player.x, nextY - this.player.y) < 115) {
               nextX = nextX > this.player.x ? nextX + 130 : nextX - 130;
               nextY = nextY > this.player.y ? nextY + 90 : nextY - 90;
@@ -1706,7 +1661,7 @@ class LighthouseGame {
     if (this.state === GameState.PAUSED) this.drawPanel("PAUSED", "The sea waits in silence.", "PRESS P OR ESC TO RESUME");
     if (this.state === GameState.WIN) {
       const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
-      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this) : null);
+      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this : null);
       const stars = result ? result.stars : this.starRating || 1;
       const levelName = this.levelNumber === 3
         ? "The Broken Beacon"
@@ -3117,6 +3072,7 @@ class LighthouseGame {
     ctx.ellipse(-3.5 + stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
     ctx.ellipse(3.5 - stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
     ctx.fill();
+
 
     const coat = ctx.createLinearGradient(-10, -4, 10, 14);
     coat.addColorStop(0, "#3d565b");
