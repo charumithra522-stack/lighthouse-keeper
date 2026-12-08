@@ -28,10 +28,10 @@ const keys = new Set();
 
 class Input {
   constructor() {
-    window.addEventListener("keydown", (event) => {
+    this._boundKeyDown = (event) => {
       const gameplayActive = typeof game !== "undefined" &&
         (game.state === GameState.PLAYING || game.state === GameState.PAUSED);
-      if (gameplayActive && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyE"].includes(event.code)) {
+      if (gameplayActive && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyE"].includes(event.code)) {
         event.preventDefault();
       }
       keys.add(event.code);
@@ -40,23 +40,26 @@ class Input {
         game.ePressed = true;
       }
 
-      if (event.code === "KeyP" || event.code === "Escape") {
+      if (!event.repeat && (event.code === "KeyP" || event.code === "Escape")) {
         const overlayBlocking = document.querySelector("#mainMenu.open, #levelSelect.open, #settingsScreen.open, #howToPlay.open, #levelIntro.open, #gameOverScreen.open, #victoryScreen.open");
         if (!overlayBlocking && event.code === "KeyP") game.togglePause();
       }
-      if (event.code === "KeyR") {
+      if (!event.repeat && event.code === "KeyR") {
         const overlayBlocking = document.querySelector("#mainMenu.open, #levelSelect.open, #settingsScreen.open, #howToPlay.open, #levelIntro.open, #gameOverScreen.open, #victoryScreen.open");
         if (!overlayBlocking && (game.state === GameState.PLAYING || game.state === GameState.PAUSED)) game.start();
       }
 
       const weatherPreset = { Digit1: "mild", Digit2: "storm", Digit3: "severe" }[event.code];
-      if (weatherPreset && typeof game !== "undefined") {
+      if (!event.repeat && weatherPreset && typeof game !== "undefined") {
         game.setWeather(weatherPreset);
       }
-    });
+    };
+    this._boundKeyUp = (event) => keys.delete(event.code);
+    this._boundBlur = () => keys.clear();
 
-    window.addEventListener("keyup", (event) => keys.delete(event.code));
-    window.addEventListener("blur", () => keys.clear());
+    window.addEventListener("keydown", this._boundKeyDown, { passive: false });
+    window.addEventListener("keyup", this._boundKeyUp);
+    window.addEventListener("blur", this._boundBlur);
   }
 }
 
@@ -384,13 +387,11 @@ class LighthouseGame {
   updateParticles(dt) {
     const particles = this.particles;
     if (!particles) return;
-    for (let index = particles.length - 1; index >= 0; index -= 1) {
+    let writeIndex = 0;
+    for (let index = 0; index < particles.length; index += 1) {
       const particle = particles[index];
       particle.life -= dt;
-      if (particle.life <= 0) {
-        particles.splice(index, 1);
-        continue;
-      }
+      if (particle.life <= 0) continue;
       particle.vy += (particle.gravity || 0) * dt;
       const drag = Math.max(0, 1 - (particle.drag || 0) * dt);
       particle.vx *= drag;
@@ -398,8 +399,9 @@ class LighthouseGame {
       particle.x += particle.vx * dt;
       particle.y += particle.vy * dt;
       particle.rotation = (particle.rotation || 0) + (particle.spin || 0) * dt;
+      particles[writeIndex++] = particle;
     }
-    if (particles.length > 340) particles.splice(0, particles.length - 340);
+    if (writeIndex < particles.length) particles.length = writeIndex;
   }
 
   updateLightningFx(dt) {
@@ -482,6 +484,8 @@ class LighthouseGame {
     if (!this.particles) this.particles = [];
     let remaining = count;
     if (this.reducedMotion) remaining = Math.max(1, Math.round(count * 0.55));
+    const particleLimit = this.reducedMotion ? 160 : 260;
+    remaining = Math.min(remaining, Math.max(0, particleLimit - this.particles.length));
     const radius = options.radius || 0;
     const spread = options.spread ?? Math.PI * 2;
     for (let index = 0; index < remaining; index += 1) {
@@ -513,715 +517,100 @@ class LighthouseGame {
         rotation: Math.random() * Math.PI * 2
       });
     }
-    if (this.particles.length > 340) this.particles.splice(0, this.particles.length - 340);
   }
 
-  spawnCollectionBurst(item) {
-    const color = RESOURCE_COLORS[item.type] || "#dce9e4";
-    this.spawnParticles(10, {
-      kind: "spark",
-      x: item.x,
-      y: item.y,
-      angle: Math.random() * Math.PI * 2,
-      spread: Math.PI * 2,
-      speedMin: 30,
-      speedMax: 110,
-      lifeMin: 0.25,
-      lifeMax: 0.6,
-      sizeMin: 1,
-      sizeMax: 2.6,
-      colors: [color, "#fff4cf"],
-      gravity: 60,
-      drag: 1.8
-    });
-    this.spawnParticles(4, {
-      kind: "dust",
-      x: item.x,
-      y: item.y,
-      speedMin: 8,
-      speedMax: 30,
-      lifeMin: 0.3,
-      lifeMax: 0.55,
-      sizeMin: 2,
-      sizeMax: 4,
-      colors: [color],
-      drag: 2
-    });
+  cacheHudElements() {
+    if (this._hud) return;
+    const ids = [
+      "hudHealth", "hudLevel", "hudScore", "hudTimer", "hudMetal", "hudElectrical",
+      "hudMechanical", "hudEnergy", "hudRepairStatus", "hudHealthBar", "hudRepairBar",
+      "hudHealthProgress", "hudRepairProgress", "hudLighthouseStatus", "hudObjective"
+    ];
+    this._hud = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
+    this._hudValues = {};
   }
 
-  spawnActivationBurst(key) {
-    const component = this.components[key];
-    if (!component) return;
-    const palettes = {
-      generator: ["#83e2a8", "#b8efc1", "#fff3c4"],
-      mechanism: ["#ffe08f", "#f2c76f", "#fff6d4"],
-      panel: ["#8ed4dc", "#a9e8e8", "#e8fbff"]
-    };
-    this.spawnParticles(20, {
-      kind: "spark",
-      x: component.x,
-      y: component.y,
-      radius: 20,
-      speedMin: 40,
-      speedMax: 150,
-      lifeMin: 0.35,
-      lifeMax: 0.9,
-      sizeMin: 1.2,
-      sizeMax: 3.2,
-      colors: palettes[key] || [WARM_LIGHT],
-      gravity: 80,
-      drag: 1.4
-    });
-    this.spawnParticles(8, {
-      kind: "dust",
-      x: component.x,
-      y: component.y,
-      radius: 18,
-      speedMin: 12,
-      speedMax: 45,
-      lifeMin: 0.5,
-      lifeMax: 1,
-      sizeMin: 3,
-      sizeMax: 7,
-      colors: [palettes[key]?.[0] || WARM_LIGHT],
-      drag: 1.2
-    });
+  setHudText(element, value) {
+    if (!element || this._hudValues[element.id] === value) return;
+    this._hudValues[element.id] = value;
+    element.textContent = value;
   }
 
-  spawnLighthouseBurst() {
-    const x = this.lighthouse.x;
-    const y = this.lighthouse.y - 52;
-    this.spawnParticles(26, {
-      kind: "spark",
-      x,
-      y,
-      radius: 14,
-      speedMin: 40,
-      speedMax: 160,
-      lifeMin: 0.5,
-      lifeMax: 1.2,
-      sizeMin: 1.4,
-      sizeMax: 3.4,
-      colors: ["#ffe9a8", "#fff6d4", "#f2c76f"],
-      gravity: 40,
-      drag: 1
-    });
-    this.spawnParticles(10, {
-      kind: "ember",
-      x,
-      y,
-      speedMin: 20,
-      speedMax: 70,
-      lifeMin: 0.8,
-      lifeMax: 1.8,
-      sizeMin: 1.4,
-      sizeMax: 3,
-      colors: ["#ffe9a8", "#f2c76f"],
-      gravity: -18,
-      drag: 0.5
-    });
-  }
+  updateHud() {
+    this.cacheHudElements();
+    const setText = (id, value) => this.setHudText(this._hud[id], value);
 
-  spawnVictoryBurst() {
-    const x = this.lighthouse.x;
-    const y = this.lighthouse.y - 52;
-    this.spawnParticles(42, {
-      kind: "spark",
-      x,
-      y,
-      angle: -Math.PI / 2,
-      spread: Math.PI * 2,
-      speedMin: 60,
-      speedMax: 240,
-      lifeMin: 0.7,
-      lifeMax: 1.8,
-      sizeMin: 1.5,
-      sizeMax: 4,
-      colors: ["#ffe9a8", "#fff6d4", "#f2c76f", "#a9e8e8"],
-      gravity: 70,
-      drag: 0.9
-    });
-    this.spawnParticles(18, {
-      kind: "ember",
-      x,
-      y: y + 20,
-      angle: -Math.PI / 2,
-      spread: Math.PI,
-      speedMin: 30,
-      speedMax: 110,
-      lifeMin: 1.2,
-      lifeMax: 2.4,
-      sizeMin: 1.4,
-      sizeMax: 3.2,
-      colors: ["#ffe9a8", "#f2c76f"],
-      gravity: -20,
-      drag: 0.4
-    });
-  }
+    setText("hudHealth", String(Math.max(0, Math.ceil(this.player.health))));
+    setText("hudLevel", String(this.levelNumber || 1).padStart(2, "0"));
+    setText("hudScore", String(Math.max(0, Math.round(this.score))).padStart(4, "0"));
 
-  triggerLightningStrike(targetX, targetY, intensity = 0.8) {
-    const power = Math.max(0, Math.min(1, intensity));
-    this.lightningFlash = Math.max(this.lightningFlash, 0.6 + power * 0.4);
-    this.thunderPulse = Math.max(this.thunderPulse, 0.45 + power * 0.5);
+    const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
+    setText("hudTimer", `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`);
 
-    const startX = Math.max(70, Math.min(WIDTH - 70, targetX + (Math.random() - 0.5) * 130));
-    const endY = Math.max(150, Math.min(HEIGHT - 40, targetY));
-    const segments = 7;
-    const points = [{ x: startX, y: -16 }];
-    let x = startX;
-    for (let index = 1; index <= segments; index += 1) {
-      const t = index / segments;
-      const targetShift = (targetX - startX) * t;
-      x = startX + targetShift + (Math.random() - 0.5) * (42 - index * 2);
-      points.push({
-        x: Math.max(30, Math.min(WIDTH - 30, x)),
-        y: -16 + (endY + 16) * t
-      });
+    setText("hudMetal", String(this.inventory.metal || 0));
+    setText("hudElectrical", String(this.inventory.electrical || 0));
+    setText("hudMechanical", String(this.inventory.mechanical || 0));
+    setText("hudEnergy", String(this.inventory.energy || 0));
+
+    const repairedCount = ["generator", "mechanism", "panel"].filter(key => this.components[key].repaired).length;
+    const repairPercent = Math.round(repairedCount * 100 / 3);
+    setText("hudRepairStatus", `${repairPercent}% COMPLETE`);
+
+    const health = Math.max(0, this.player.health);
+    if (this._hud.hudHealthBar && this._hudValues.hudHealthBar !== health) {
+      this._hudValues.hudHealthBar = health;
+      this._hud.hudHealthBar.style.width = `${health}%`;
+    }
+    if (this._hud.hudRepairBar && this._hudValues.hudRepairBar !== repairPercent) {
+      this._hudValues.hudRepairBar = repairPercent;
+      this._hud.hudRepairBar.style.width = `${repairPercent}%`;
     }
 
-    const branches = [];
-    const branchCount = this.reducedMotion ? 1 : 2;
-    for (let branch = 0; branch < branchCount; branch += 1) {
-      const anchor = points[2 + Math.floor(Math.random() * Math.max(1, points.length - 4))];
-      if (!anchor) continue;
-      const direction = Math.random() < 0.5 ? -1 : 1;
-      const branchPoints = [{ x: anchor.x, y: anchor.y }];
-      let bx = anchor.x;
-      let by = anchor.y;
-      const steps = 2 + Math.floor(Math.random() * 2);
-      for (let step = 0; step < steps; step += 1) {
-        bx += direction * (12 + Math.random() * 26);
-        by += 18 + Math.random() * 24;
-        branchPoints.push({ x: Math.max(20, Math.min(WIDTH - 20, bx)), y: Math.min(HEIGHT - 20, by) });
+    const healthProgress = this._hud.hudHealthProgress;
+    if (healthProgress) {
+      const healthNow = String(Math.round(health));
+      if (this._hudValues.hudHealthProgress !== healthNow) {
+        this._hudValues.hudHealthProgress = healthNow;
+        healthProgress.setAttribute("aria-valuenow", healthNow);
       }
-      branches.push(branchPoints);
+      healthProgress.classList.toggle("warning", health <= 50 && health > 25);
+      healthProgress.classList.toggle("critical", health <= 25);
     }
 
-    this.lightningBolt = {
-      points,
-      branches,
-      timer: 0.32,
-      life: 0.32,
-      intensity: power,
-      impact: { x: targetX, y: endY }
-    };
-
-    this.spawnParticles(8, {
-      kind: "spark",
-      x: targetX,
-      y: endY,
-      speedMin: 20,
-      speedMax: 80,
-      lifeMin: 0.2,
-      lifeMax: 0.5,
-      sizeMin: 1,
-      sizeMax: 2.4,
-      colors: ["#dcecff", "#fff6d4"],
-      gravity: 60,
-      drag: 1.5
-    });
-  }
-
-  getVisualDebugState() {
-    return {
-      level: this.levelNumber,
-      state: this.state,
-      visualTime: this.visualTime,
-      lighthouseSpin: this.lighthouseSpin,
-      rainCount: this.activeRainCount,
-      rainTotal: this.rainDrops?.length || 0,
-      particleCount: this.particles?.length || 0,
-      lightningActive: Boolean(this.lightningBolt),
-      lightningFlash: this.lightningFlash,
-      activation: { ...this.activationFx },
-      repairing: Boolean(this.repairFx?.active),
-      repairKey: this.repairFx?.key || null,
-      victory: Boolean(this.victoryFx?.timer > 0),
-      operational: Boolean(this.operational),
-      beaconActive: Boolean(this.beaconActive),
-      beamAngle: this.beaconAngle,
-      reducedMotion: Boolean(this.reducedMotion),
-      canvasSize: { width: WIDTH, height: HEIGHT },
-      viewport: { width: canvas.clientWidth, height: canvas.clientHeight }
-    };
-  }
-
-  start() {
-    const selectedLevel = this.levelNumber || 1;
-    try { sessionStorage.removeItem(this.inventorySaveKey || "lighthouseKeeper.activeLevel.inventory.v1"); } catch (_) {}
-    this.reset();
-    this.levelNumber = selectedLevel;
-    const missionSettings = {
-      1: { weather: "mild", duration: 900 },
-      2: { weather: "storm", duration: 600 },
-      3: { weather: "storm", duration: 540 },
-      4: { weather: "severe", duration: 450 }
-    };
-    const settings = missionSettings[selectedLevel] || missionSettings[1];
-    this.levelDuration = settings.duration;
-    this.setWeather(settings.weather);
-    this.saveLevelInventory();
-    this.state = GameState.PLAYING;
-    this.configureTutorialLevel();
-    this.configureStormLevel();
-    this.configureBrokenBeaconLevel();
-    this.configureFinalStormLevel();
-    GameAudio?.startGame?.(settings.weather);
-  }
-
-  configureTutorialLevel() {
-    if (this.levelNumber !== 1) {
-      this.tutorial.active = false;
-      return;
-    }
-
-    this.player.maxHealth = 100;
-    this.player.health = 100;
-
-    this.tutorial = {
-      active: true,
-      step: 0,
-      moved: false,
-      collected: false,
-      interacted: false,
-      generatorRepaired: false,
-      mechanismRepaired: false,
-      panelRepaired: false,
-      activated: false,
-      moveHold: 0
-    };
-
-    this.levelDuration = 900;
-    this.setWeather("mild");
-    this.weather.intensity = 0.18;
-    this.weather.rainSpeed = 170;
-    this.weather.wind = 6;
-    this.weather.lightningChance = 0;
-    this.hazards.debris.active = false;
-    this.hazards.ocean.active = false;
-    this.hazards.wind.active = false;
-    this.hazards.lightning.active = false;
-
-    const extraMaterials = [
-      ["metal", 350, 390], ["metal", 430, 380], ["metal", 535, 410],
-      ["electrical", 330, 330], ["electrical", 520, 300], ["electrical", 620, 340], ["electrical", 785, 300],
-      ["mechanical", 405, 445], ["mechanical", 605, 390], ["mechanical", 710, 350],
-      ["energy", 470, 420], ["energy", 570, 430], ["energy", 680, 300]
-    ];
-    for (const [type, x, y] of extraMaterials) {
-      this.materials.push({ id: `tutorial-${type}-${x}-${y}`, type, x, y, radius: 12, collected: false, pulse: Math.random() * 6 });
-    }
-  }
-
-  configureStormLevel() {
-    if (this.levelNumber !== 2) return;
-
-    this.player.maxHealth = 100;
-    this.player.health = 100;
-    this.levelDuration = 600;
-    this.setWeather("storm");
-    this.weather.intensity = 0.82;
-    this.weather.rainSpeed = 410;
-    this.weather.wind = 42;
-    this.weather.cloudSpeed = 22;
-    this.weather.lightningChance = 0.09;
-
-    this.hazards.debris.active = true;
-    this.hazards.ocean.active = true;
-    this.hazards.wind.active = true;
-    this.hazards.lightning.active = true;
-
-    this.hazards.debris.pieces.forEach((piece, index) => {
-      piece.vx = (piece.vx < 0 ? -1 : 1) * (150 + index * 24);
-      piece.vy = 22 + index * 8;
-    });
-
-    this.hazards.ocean.phase = "warning";
-    this.hazards.ocean.phaseTimer = this.levelNumber === 2 ? 0.75 : 1.0;
-    this.hazards.ocean.edgeWidth = 64;
-
-    this.hazards.wind.zones = [
-      { x: 300, y: 330, width: 170, height: 92, force: 155 },
-      { x: 650, y: 390, width: 150, height: 86, force: 175 },
-      { x: 790, y: 300, width: 125, height: 76, force: 145 }
-    ];
-
-    this.hazards.lightning.phase = "warning";
-    this.hazards.lightning.phaseTimer = 1.8;
-    this.hazards.lightning.radius = 38;
-
-    const objective = document.getElementById("hudObjective");
-    if (objective) objective.textContent = "COLLECT RESOURCES — REPAIR ALL LIGHTHOUSE SYSTEMS";
-
-    const stormMaterials = [
-      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390], ["metal", 670, 330],
-      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340], ["electrical", 760, 360],
-      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300], ["mechanical", 870, 400],
-      ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430], ["energy", 210, 300]
-    ];
-
-    for (const [type, x, y] of stormMaterials) {
-      this.materials.push({ id: `storm-${type}-${x}-${y}`, type, x, y, radius: 12, collected: false, pulse: Math.random() * 6 });
-    }
-  }
-
-  configureBrokenBeaconLevel() {
-    if (this.levelNumber !== 3) return;
-
-    this.player.maxHealth = 100;
-    this.player.health = 100;
-    this.levelDuration = 540;
-    this.setWeather("storm");
-    this.weather.intensity = 1;
-    this.weather.rainSpeed = 520;
-    this.weather.wind = 68;
-    this.weather.cloudSpeed = 30;
-    this.weather.lightningChance = 0;
-
-    this.powerState = "normal";
-    this.powerStage = 0;
-    this.powerResetProgress = 0;
-    this.powerInterruptionActive = false;
-    this.powerInterruptionTimer = 30;
-    this.powerInterruptedOnce = false;
-    this.stormSpike = { active: false, warning: false, timer: 18, duration: 0 };
-
-    for (const component of Object.values(this.components)) {
-      component.progress = 0;
-      component.repaired = false;
-      component.active = false;
-    }
-
-    this.hazards.debris.active = true;
-    this.hazards.debris.pieces = [
-      { x: 210, y: 330, vx: 175, vy: 24, radius: 10, originY: 330, rotation: 0 },
-      { x: 460, y: 275, vx: -155, vy: 28, radius: 12, originY: 275, rotation: 1 },
-      { x: 650, y: 420, vx: 190, vy: 20, radius: 11, originY: 420, rotation: 2 },
-      { x: 790, y: 310, vx: -145, vy: 30, radius: 9, originY: 310, rotation: 3 },
-      { x: 340, y: 230, vx: 165, vy: 18, radius: 10, originY: 230, rotation: 4 }
-    ];
-
-    this.hazards.ocean.active = true;
-    this.hazards.ocean.phase = "warning";
-    this.hazards.ocean.phaseTimer = 2;
-    this.hazards.ocean.warningDuration = 2.2;
-    this.hazards.ocean.dangerDuration = 1.35;
-    this.hazards.ocean.edgeWidth = 88;
-
-    this.hazards.wind.active = true;
-    this.hazards.wind.zones = [
-      { x: 270, y: 350, width: 190, height: 105, force: 210 },
-      { x: 520, y: 300, width: 170, height: 100, force: 195 },
-      { x: 650, y: 420, width: 190, height: 105, force: 225 },
-      { x: 820, y: 350, width: 150, height: 90, force: 205 }
-    ];
-
-    this.hazards.lightning.active = true;
-    this.hazards.lightning.phase = "warning";
-    this.hazards.lightning.phaseTimer = 2.4;
-    this.hazards.lightning.x = 420;
-    this.hazards.lightning.y = 350;
-    this.hazards.lightning.radius = 48;
-    this.hazards.lightning.points = [
-      [420, 350], [720, 330], [300, 430], [610, 260], [850, 420], [540, 390]
-    ];
-    this.hazards.lightning.pointIndex = 0;
-
-    this.materials = this.materials.filter(item => item.collected).map(item => item);
-    const level3Materials = [
-      ["metal", 250, 390], ["metal", 410, 360], ["metal", 555, 410], ["metal", 825, 390], ["metal", 670, 330], ["metal", 210, 300],
-      ["electrical", 350, 320], ["electrical", 530, 280], ["electrical", 690, 340], ["electrical", 860, 330], ["electrical", 760, 360], ["electrical", 470, 430], ["electrical", 300, 250],
-      ["mechanical", 300, 450], ["mechanical", 580, 380], ["mechanical", 720, 300], ["mechanical", 780, 440], ["mechanical", 510, 340],
-      ["energy", 455, 430], ["energy", 610, 260], ["energy", 760, 430], ["energy", 210, 300]
-    ];
-    for (let index = 0; index < level3Materials.length; index++) {
-      const [type, x, y] = level3Materials[index];
-      this.materials.push({ id: `broken-${type}-${index}`, type, x, y, radius: 12, collected: false, pulse: index * 0.37 });
-    }
-
-    const objective = document.getElementById("hudObjective");
-    if (objective) objective.textContent = "RESTORE GENERATOR — RESTORE PANEL — REPAIR MECHANISM";
-  }
-
-  configureFinalStormLevel() {
-    if (this.levelNumber !== 4) return;
-
-    this.player.maxHealth = 100;
-    this.player.health = 100;
-    this.levelDuration = 450;
-    this.setWeather("severe");
-    this.weather.intensity = 1;
-    this.weather.rainSpeed = 610;
-    this.weather.wind = 82;
-    this.weather.cloudSpeed = 34;
-    this.weather.lightningChance = 0.18;
-
-    for (const component of Object.values(this.components)) {
-      component.progress = 0;
-      component.repaired = false;
-      component.active = false;
-    }
-
-    this.finalStorm = {
-      active: true,
-      targetAngle: 0,
-      alignment: 0,
-      chargeRequired: 100,
-      victoryTimer: 0,
-      surgeTimer: 14,
-      surgeWarning: false,
-      surgeActive: false,
-      surgeDuration: 0,
-      survivedSurge: false
-    };
-    this.powerState = "offline";
-    this.powerInterruptedOnce = false;
-    this.powerInterruptionTimer = 28;
-
-    this.hazards.debris.active = true;
-    this.hazards.debris.pieces = [
-      { x: 180, y: 340, vx: 210, vy: 28, radius: 11, originY: 340, rotation: 0 },
-      { x: 390, y: 260, vx: -195, vy: 32, radius: 12, originY: 260, rotation: 1 },
-      { x: 575, y: 420, vx: 230, vy: 22, radius: 11, originY: 420, rotation: 2 },
-      { x: 700, y: 300, vx: -210, vy: 34, radius: 13, originY: 300, rotation: 3 },
-      { x: 850, y: 400, vx: 185, vy: 26, radius: 10, originY: 400, rotation: 4 },
-      { x: 300, y: 220, vx: 200, vy: 20, radius: 9, originY: 220, rotation: 5 }
-    ];
-
-    this.hazards.ocean.active = true;
-    this.hazards.ocean.phase = "warning";
-    this.hazards.ocean.phaseTimer = 1.6;
-    this.hazards.ocean.warningDuration = 1.8;
-    this.hazards.ocean.dangerDuration = 1.05;
-    this.hazards.ocean.edgeWidth = 96;
-
-    this.hazards.wind.active = true;
-    this.hazards.wind.zones = [
-      { x: 260, y: 350, width: 200, height: 110, force: 240 },
-      { x: 520, y: 310, width: 180, height: 110, force: 225 },
-      { x: 670, y: 420, width: 210, height: 115, force: 250 },
-      { x: 820, y: 330, width: 170, height: 100, force: 235 }
-    ];
-
-    this.hazards.lightning.active = true;
-    this.hazards.lightning.phase = "warning";
-    this.hazards.lightning.phaseTimer = 1.7;
-    this.hazards.lightning.radius = 54;
-    this.hazards.lightning.points = [[280, 410], [440, 280], [610, 390], [760, 280], [850, 420], [520, 350], [340, 300]];
-    this.hazards.lightning.pointIndex = 0;
-    [this.hazards.lightning.x, this.hazards.lightning.y] = this.hazards.lightning.points[0];
-
-    this.inventory = { metal: 0, electrical: 0, mechanical: 0, energy: 0 };
-    this.materialRequirements = {
-      generator: { metal: 2, electrical: 3, mechanical: 1, energy: 1 },
-      mechanism: { metal: 2, electrical: 1, mechanical: 3, energy: 1 },
-      panel: { metal: 2, electrical: 3, mechanical: 1, energy: 2 }
-    };
-
-    // 22 recoverable parts: enough for exact costs, but not an overwhelming pool.
-    const finalMaterials = [
-      ["metal", 230, 390], ["metal", 390, 355], ["metal", 560, 410], ["metal", 820, 390], ["metal", 710, 260], ["metal", 470, 400],
-      ["electrical", 300, 300], ["electrical", 455, 280], ["electrical", 620, 330], ["electrical", 860, 330], ["electrical", 690, 430], ["electrical", 210, 300], ["electrical", 530, 220],
-      ["mechanical", 180, 430], ["mechanical", 350, 430], ["mechanical", 540, 380], ["mechanical", 740, 300], ["mechanical", 810, 440],
-      ["energy", 430, 440], ["energy", 590, 260], ["energy", 760, 430], ["energy", 290, 250]
-    ];
-    this.materials = finalMaterials.map(([type, x, y], index) => ({
-      id: `final-${type}-${index}`, type, x, y, radius: 12, collected: false, pulse: index * 0.31
-    }));
-
-    const objective = document.getElementById("hudObjective");
-    if (objective) objective.textContent = "STAGE 1 — RESTORE THE GENERATOR";
-  }
-
-  saveLevelInventory() {
-    try {
-      sessionStorage.setItem(this.inventorySaveKey, JSON.stringify({
-        inventory: this.inventory,
-        collected: this.materials.filter(item => item.collected).map(item => item.id)
-      }));
-    } catch (_) {}
-  }
-
-  loadLevelSave() {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(this.inventorySaveKey));
-      if (!saved) return;
-      for (const key of Object.keys(this.inventory)) {
-        if (Number.isFinite(saved.inventory?.[key])) this.inventory[key] = saved.inventory[key];
-      }
-      const collected = new Set(saved.collected || []);
-      for (const item of this.materials) item.collected = collected.has(item.id);
-    } catch (_) {}
-  }
-
-  playCollectionTone(type) {
-    GameAudio?.collect?.(type);
-  }
-
-  collectResource(item) {
-    if (item.collected) return false;
-    item.collected = true;
-    this.inventory[item.type] = (this.inventory[item.type] || 0) + 1;
-    this.collectionEffects.push({ x: item.x, y: item.y, type: item.type, timer: 0.75 });
-    this.spawnCollectionBurst(item);
-    this.playCollectionTone(item.type);
-    const config = Scoring && typeof Scoring.getLevelConfig === "function"
-      ? Scoring.getLevelConfig(this.levelNumber)
-      : null;
-    this.awardPointsOnce(`resource:${item.id}`, config ? config.resourcePoints : 0);
-    this.saveLevelInventory();
-    return true;
-  }
-
-  awardPointsOnce(rewardKey, points) {
-    if (this.rewardLedger && !this.rewardLedger.awardOnce(rewardKey)) return false;
-    this.score += Math.max(0, Math.round(Number(points) || 0));
-    return true;
-  }
-
-  finalizeRun() {
-    if (this.finalScoreRecorded && this.finalResult) return this.finalResult;
-
-    const result = Scoring && typeof Scoring.evaluateRun === "function"
-      ? Scoring.evaluateRun(this.levelNumber || 1, this)
-      : {
-        level: this.levelNumber || 1,
-        score: Math.max(0, Math.round(this.score)),
-        stars: 1,
-        breakdown: {},
-        details: {},
-        objectives: []
-      };
-
-    this.finalResult = result;
-    this.starRating = result.stars;
-    this.score = result.score;
-    this.finalScoreRecorded = true;
-    return result;
-  }
-
-  hasResources(cost) {
-    return Object.entries(cost).every(([type, amount]) => (this.inventory[type] || 0) >= amount);
-  }
-
-  consumeResources(cost) {
-    if (!this.hasResources(cost)) return false;
-    for (const [type, amount] of Object.entries(cost)) this.inventory[type] -= amount;
-    this.saveLevelInventory();
-    return true;
-  }
-
-  movePlayer(player, dx, dy) {
-    if (!player) return;
-    const nextX = Math.max(player.radius, Math.min(WIDTH - player.radius, player.x + dx));
-    const nextY = Math.max(player.radius, Math.min(HEIGHT - player.radius, player.y + dy));
-
-    const blockedByCircle = (x, y, centerX, centerY, radius) => {
-      const separation = Math.hypot(x - centerX, y - centerY);
-      return separation < player.radius + radius;
-    };
-
-    if (!blockedByCircle(nextX, player.y, this.lighthouse.x, this.lighthouse.y, this.lighthouse.radius - 8)) {
-      player.x = nextX;
-    }
-    if (!blockedByCircle(player.x, nextY, this.lighthouse.x, this.lighthouse.y, this.lighthouse.radius - 8)) {
-      player.y = nextY;
-    }
-
-    for (const component of Object.values(this.components)) {
-      if (blockedByCircle(player.x, player.y, component.x, component.y, component.radius - 18)) {
-        const dxFromCenter = player.x - component.x;
-        const dyFromCenter = player.y - component.y;
-        const distance = Math.max(1, Math.hypot(dxFromCenter, dyFromCenter));
-        player.x = component.x + (dxFromCenter / distance) * (player.radius + component.radius - 18);
-        player.y = component.y + (dyFromCenter / distance) * (player.radius + component.radius - 18);
+    const repairProgress = this._hud.hudRepairProgress;
+    if (repairProgress) {
+      const repairNow = String(repairPercent);
+      if (this._hudValues.hudRepairProgress !== repairNow) {
+        this._hudValues.hudRepairProgress = repairNow;
+        repairProgress.setAttribute("aria-valuenow", repairNow);
       }
     }
-  }
 
-  takeDamage(amount, sourceX = this.player.x, sourceY = this.player.y, knockbackForce = 150) {
-    const p = this.player;
-    if (p.invulnerable > 0 || this.state !== GameState.PLAYING) return false;
-
-    p.health = Math.max(0, p.health - Math.max(0, Math.round(amount)));
-    p.invulnerable = 0.85;
-    p.hitCooldown = 0.85;
-    p.damageFlash = 0.28;
-
-    const dx = p.x - sourceX;
-    const dy = p.y - sourceY;
-    const distance = Math.max(1, Math.hypot(dx, dy));
-    p.knockbackX = (dx / distance) * knockbackForce;
-    p.knockbackY = (dy / distance) * knockbackForce;
-
-    if (p.health <= 0) {
-      p.health = 0;
-      this.state = GameState.LOSE;
-    }
-    return true;
-  }
-
-  togglePause() {
-    if (this.state === GameState.PLAYING) {
-      this.pause();
-    } else if (this.state === GameState.PAUSED) {
-      this.resume();
-    }
-  }
-
-  pause() {
-    if (this.state !== GameState.PLAYING) return;
-    this.state = GameState.PAUSED;
-    this.lastTime = performance.now();
-    keys.clear();
-    this._repairing = false;
-    this._repairKey = null;
-    this.repairFx.active = false;
-    this.__beaconSoundOn = false;
-    GameAudio?.repairStop?.();
-    GameAudio?.beaconStop?.();
-    GameAudio?.pause?.();
-  }
-
-  resume() {
-    if (this.state !== GameState.PAUSED) return;
-    this.lastTime = performance.now();
-    keys.clear();
-    this.state = GameState.PLAYING;
-    GameAudio?.resume?.();
-  }
-
-  endGame(reason = "health") {
-    if (this.state === GameState.LOSE || this.state === GameState.WIN) return;
-    if (reason === "timer") {
-      this.elapsed = Math.max(this.elapsed, this.levelDuration);
-    } else {
-      this.player.health = 0;
-    }
-    this.state = GameState.LOSE;
-    keys.clear();
-    this._repairing = false;
-    this._repairKey = null;
-    this.repairFx.active = false;
-    this.__beaconSoundOn = false;
-    GameAudio?.repairStop?.();
-    GameAudio?.beaconStop?.();
-    GameAudio?.gameOver?.();
-  }
-
-  updatePlayerProtection(dt) {
-    const p = this.player;
-    p.invulnerable = Math.max(0, p.invulnerable - dt);
-    p.hitCooldown = Math.max(0, p.hitCooldown - dt);
-    p.damageFlash = Math.max(0, p.damageFlash - dt);
-
-    if (p.knockbackX !== 0 || p.knockbackY !== 0) {
-      const response = 1 - Math.exp(-8 * dt);
-      p.knockbackX += (0 - p.knockbackX) * response;
-      p.knockbackY += (0 - p.knockbackY) * response;
-      this.movePlayer(p, p.knockbackX * dt, p.knockbackY * dt);
-      if (Math.abs(p.knockbackX) < 1) p.knockbackX = 0;
-      if (Math.abs(p.knockbackY) < 1) p.knockbackY = 0;
+    const lighthouseStatus = this._hud.hudLighthouseStatus;
+    if (lighthouseStatus) {
+      let statusText;
+      let restored;
+      if (this.levelNumber === 3) {
+        const powerLabels = {
+          offline: "POWER OFFLINE",
+          restoring: "RESTORING POWER",
+          warning: "POWER INTERRUPTION WARNING",
+          interrupted: "TEMPORARY POWER INTERRUPTION",
+          online: "POWER ONLINE"
+        };
+        statusText = this.stormSpike.warning
+          ? "STORM INTENSITY WARNING"
+          : (this.stormSpike.active ? "SEVERE STORM — EXTRA HAZARDS" : (powerLabels[this.powerState] || "POWER OFFLINE"));
+        restored = Boolean(this.operational) || this.powerState === "online";
+      } else {
+        statusText = this.operational ? "LIGHTHOUSE RESTORED" : "LIGHTHOUSE OFFLINE";
+        restored = Boolean(this.operational);
+      }
+      if (this._hudValues.hudLighthouseStatus !== statusText) {
+        this._hudValues.hudLighthouseStatus = statusText;
+        lighthouseStatus.textContent = statusText;
+      }
+      lighthouseStatus.classList.toggle("restored", restored);
     }
   }
 
@@ -1347,8 +736,11 @@ class LighthouseGame {
       }
     }
 
-    for (const effect of this.collectionEffects) effect.timer -= dt;
-    this.collectionEffects = this.collectionEffects.filter(effect => effect.timer > 0);
+    for (let index = this.collectionEffects.length - 1; index >= 0; index -= 1) {
+      const effect = this.collectionEffects[index];
+      effect.timer -= dt;
+      if (effect.timer <= 0) this.collectionEffects.splice(index, 1);
+    }
 
     for (const fog of this.foglings) {
       if (fog.originX !== undefined) {
@@ -1502,14 +894,14 @@ class LighthouseGame {
       target = { x: this.components.mechanism.x, y: this.components.mechanism.y, radius: 62 };
     } else if (this.tutorial.step === 5) {
       target = { x: this.components.panel.x, y: this.components.panel.y, radius: 62 };
-    } else if (this.tutorial.step === 6) {
+    } else if ( this.tutorial.step === 6) {
       target = { x: this.lighthouse.x, y: this.lighthouse.y - 20, radius: 70 };
     }
 
     if (!target) return;
 
     ctx.save();
-    const pulse = 0.72 + Math.sin(this.elapsed * 5) * 0.18;
+    const pulse = 0.72 + Math.sin(this.elapsed * 5) *  0.18;
     ctx.strokeStyle = `rgba(255, 222, 150, ${pulse})`;
     ctx.fillStyle = `rgba(255, 222, 150, ${0.08 * pulse})`;
     ctx.lineWidth = 3;
@@ -1733,7 +1125,7 @@ class LighthouseGame {
     if (this.state === GameState.PAUSED) this.drawPanel("PAUSED", "The sea waits in silence.", "PRESS P OR ESC TO RESUME");
     if (this.state === GameState.WIN) {
       const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
-      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this : null);
+      const result = this.finalResult || (Scoring ? Scoring.evaluateRun(this.levelNumber || 1, this) : null);
       const stars = result ? result.stars : this.starRating || 1;
       const levelName = this.levelNumber === 3
         ? "The Broken Beacon"
@@ -2842,669 +2234,6 @@ class LighthouseGame {
 
     ctx.restore();
   }
-
-  updateHud() {
-    const setText = (id, value) => {
-      const element = document.getElementById(id);
-      if (element) element.textContent = value;
-    };
-
-    setText("hudHealth", String(Math.max(0, Math.ceil(this.player.health))));
-    setText("hudLevel", String(this.levelNumber || 1).padStart(2, "0"));
-    setText("hudScore", String(Math.max(0, Math.round(this.score))).padStart(4, "0"));
-
-    const remaining = Math.max(0, Math.ceil(this.levelDuration - this.elapsed));
-    setText("hudTimer", `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`);
-
-    setText("hudMetal", String(this.inventory.metal || 0));
-    setText("hudElectrical", String(this.inventory.electrical || 0));
-    setText("hudMechanical", String(this.inventory.mechanical || 0));
-    setText("hudEnergy", String(this.inventory.energy || 0));
-
-    const repairedCount = ["generator", "mechanism", "panel"].filter(key => this.components[key].repaired).length;
-    const repairPercent = Math.round(repairedCount * 100 / 3);
-    setText("hudRepairStatus", `${repairPercent}% COMPLETE`);
-
-    const healthBar = document.getElementById("hudHealthBar");
-    if (healthBar) healthBar.style.width = `${Math.max(0, this.player.health)}%`;
-    const repairBar = document.getElementById("hudRepairBar");
-    if (repairBar) repairBar.style.width = `${repairPercent}%`;
-
-    const lighthouseStatus = document.getElementById("hudLighthouseStatus");
-    if (lighthouseStatus) {
-      if (this.levelNumber === 3) {
-        const powerLabels = {
-          offline: "POWER OFFLINE",
-          restoring: "RESTORING POWER",
-          warning: "POWER INTERRUPTION WARNING",
-          interrupted: "TEMPORARY POWER INTERRUPTION",
-          online: "POWER ONLINE"
-        };
-        lighthouseStatus.textContent = this.stormSpike.warning
-          ? "STORM INTENSITY WARNING"
-          : (this.stormSpike.active ? "SEVERE STORM — EXTRA HAZARDS" : (powerLabels[this.powerState] || "POWER OFFLINE"));
-        lighthouseStatus.classList.toggle("restored", Boolean(this.operational) || this.powerState === "online");
-      } else {
-        lighthouseStatus.textContent = this.operational ? "LIGHTHOUSE RESTORED" : "LIGHTHOUSE OFFLINE";
-        lighthouseStatus.classList.toggle("restored", Boolean(this.operational));
-      }
-    }
-  }
-
-  drawMaterial(material) {
-    const color = RESOURCE_COLORS[material.type] || "#dce9e4";
-    const bob = Math.sin(material.pulse) * 2.2;
-    const pulse = 0.82 + Math.sin(material.pulse * 1.7) * 0.14;
-
-    ctx.save();
-    ctx.fillStyle = "rgba(4, 14, 20, 0.2)";
-    ctx.beginPath();
-    ctx.ellipse(material.x, material.y + 16, 10, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.translate(material.x, material.y + bob);
-
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, 27);
-    halo.addColorStop(0, `${color}99`);
-    halo.addColorStop(0.6, `${color}33`);
-    halo.addColorStop(1, `${color}00`);
-    ctx.fillStyle = halo;
-    ctx.globalAlpha = 0.55 * pulse;
-    ctx.beginPath();
-    ctx.arc(0, 0, 27, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.rotate(Math.sin(material.pulse * 0.5) * 0.14);
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 10 + pulse * 8;
-    ctx.fillStyle = color;
-
-    if (material.type === "energy") {
-      ctx.beginPath();
-      ctx.moveTo(0, -14);
-      ctx.lineTo(10, -3);
-      ctx.lineTo(5, 14);
-      ctx.lineTo(-9, 10);
-      ctx.lineTo(-11, -5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#fff3c4";
-      ctx.beginPath();
-      ctx.moveTo(1, -7);
-      ctx.lineTo(5, -1);
-      ctx.lineTo(2, 6);
-      ctx.lineTo(-2, 0);
-      ctx.closePath();
-      ctx.fill();
-    } else if (material.type === "mechanical") {
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const angle = i * Math.PI / 5;
-        const radius = i % 2 === 0 ? 14 : 10;
-        const x = Math.cos(angle) * radius;
-        const y = Math.sin(angle) * radius;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#2f5d4a";
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (material.type === "electrical") {
-      ctx.beginPath();
-      ctx.roundRect(-5, -14, 10, 28, 2);
-      ctx.fill();
-      ctx.fillStyle = "#d7e5a3";
-      ctx.fillRect(-8, -10, 16, 4);
-      ctx.fillRect(-8, 6, 16, 4);
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(0, -15);
-      ctx.lineTo(12, -4);
-      ctx.lineTo(8, 13);
-      ctx.lineTo(-9, 12);
-      ctx.lineTo(-13, -5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "rgba(255, 236, 196, 0.5)";
-      ctx.beginPath();
-      ctx.moveTo(-2, -10);
-      ctx.lineTo(6, -3);
-      ctx.lineTo(0, 0);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    ctx.save();
-    ctx.translate(material.x, material.y + bob);
-    ctx.rotate(material.pulse * 0.8);
-    ctx.strokeStyle = `${color}cc`;
-    ctx.lineWidth = 1.2;
-    ctx.globalAlpha = pulse;
-    const glint = 8;
-    ctx.beginPath();
-    ctx.moveTo(glint, 0);
-    ctx.lineTo(glint + 3, 0);
-    ctx.moveTo(-glint, 0);
-    ctx.lineTo(-glint - 3, 0);
-    ctx.moveTo(0, glint);
-    ctx.lineTo(0, glint + 3);
-    ctx.moveTo(0, -glint);
-    ctx.lineTo(0, -glint - 3);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  drawCollectionEffects() {
-    for (const effect of this.collectionEffects) {
-      const color = RESOURCE_COLORS[effect.type] || "#dce9e4";
-      const progress = 1 - effect.timer / 0.75;
-      const alpha = Math.max(0, Math.min(1, effect.timer / 0.75));
-
-      ctx.save();
-      ctx.translate(effect.x, effect.y);
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = alpha * 0.8;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, 12 + progress * 30, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = alpha * 0.42;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, 8 + progress * 54, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.save();
-      ctx.rotate(progress * Math.PI * 1.4);
-      ctx.globalAlpha = alpha * 0.9;
-      ctx.strokeStyle = "#fff6d4";
-      ctx.lineWidth = 1.4;
-      for (let ray = 0; ray < 4; ray += 1) {
-        const angle = ray * Math.PI / 2 + this.visualTime * 1.6;
-        const radius = 24 + (ray % 3) * 9;
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      ctx.restore();
-
-      ctx.save();
-      ctx.translate(effect.x + Math.sin(progress * 4) * 4, effect.y);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = color;
-      ctx.font = "700 13px Trebuchet MS";
-      ctx.textAlign = "center";
-      ctx.shadowColor = "rgba(4, 14, 20, 0.7)";
-      ctx.shadowBlur = 4;
-      ctx.fillText("+1", 0, -18 - progress * 26);
-      ctx.restore();
-    }
-  }
-
-  drawFogling(fog) {
-    const time = this.visualTime || 0;
-    ctx.save();
-    ctx.translate(fog.x, fog.y + Math.sin(time * 2.2 + fog.x * 0.02) * 2);
-    ctx.globalCompositeOperation = "lighter";
-
-    for (let layer = 0; layer < 3; layer += 1) {
-      const radius = fog.radius * (1.35 + layer * 0.3);
-      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, radius);
-      glow.addColorStop(0, `rgba(214, 235, 232, ${0.34 - layer * 0.08})`);
-      glow.addColorStop(0.5, `rgba(155, 194, 194, ${0.2 - layer * 0.05})`);
-      glow.addColorStop(1, "rgba(155, 194, 194, 0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.strokeStyle = "rgba(205, 235, 230, 0.28)";
-    ctx.lineWidth = 1.4;
-    for (let wisp = 0; wisp < 3; wisp += 1) {
-      const start = time * 1.6 + wisp * Math.PI * 2 / 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, fog.radius * (1.05 + wisp * 0.18), start, start + 1.3);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = "rgba(228, 245, 242, 0.86)";
-    ctx.beginPath();
-    ctx.arc(0, 0, fog.radius * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(80, 118, 120, 0.45)";
-    ctx.beginPath();
-    ctx.ellipse(-fog.radius * 0.22, -fog.radius * 0.12, 1.7, 2.3, 0, 0, Math.PI * 2);
-    ctx.ellipse(fog.radius * 0.22, -fog.radius * 0.12, 1.7, 2.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  drawKeeper() {
-    const p = this.player;
-    const time = this.visualTime || 0;
-    const moving = p.moving && Math.hypot(p.vx, p.vy) > 20;
-    const phase = p.walkPhase || 0;
-    const facing = p.facing >= 0 ? 1 : -1;
-    const bob = moving ? Math.abs(Math.sin(phase * 2)) * 1.6 : Math.sin(time * 2) * 0.6;
-    const stride = moving ? Math.sin(phase) *  4.2 : 0;
-    const repairing = Boolean(this.repairFx?.active);
-
-    ctx.save();
-    ctx.translate(p.x, p.y + 15);
-    ctx.scale(1, 0.36);
-    const shadow = ctx.createRadialGradient(0, 0, 2, 0, 0, 19);
-    shadow.addColorStop(0, "rgba(3, 10, 16, 0.5)");
-    shadow.addColorStop(1, "rgba(3, 10, 16, 0)");
-    ctx.fillStyle = shadow;
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    if (this.beaconActive) {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      const aura = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 42);
-      aura.addColorStop(0, "rgba(255, 236, 170, 0.22)");
-      aura.addColorStop(1, "rgba(255, 236, 170, 0)");
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 42, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.save();
-    ctx.translate(p.x, p.y - bob);
-    if (p.damageFlash > 0) {
-      ctx.globalAlpha = 0.55 + Math.sin(time * 40) * 0.3;
-    }
-    ctx.scale(facing, 1);
-
-    ctx.strokeStyle = "#1b2b31";
-    ctx.lineWidth = 4.2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(-3.5, 6);
-    ctx.lineTo(-3.5 + stride, 17);
-    ctx.moveTo(3.5, 6);
-    ctx.lineTo(3.5 - stride, 17);
-    ctx.stroke();
-    ctx.fillStyle = "#223338";
-    ctx.beginPath();
-    ctx.ellipse(-3.5 + stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
-    ctx.ellipse(3.5 - stride * 1.1, 18, 3.2, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-
-    const coat = ctx.createLinearGradient(-10, -4, 10, 14);
-    coat.addColorStop(0, "#3d565b");
-    coat.addColorStop(0.55, "#2c4046");
-    coat.addColorStop(1, "#1e3036");
-    ctx.fillStyle = coat;
-    ctx.strokeStyle = "#14242a";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-8, -3);
-    ctx.quadraticCurveTo(-11, 6, -9.5, 13);
-    ctx.quadraticCurveTo(-2, 16, 0, 15);
-    ctx.quadraticCurveTo(2, 16, 9.5, 13);
-    ctx.quadraticCurveTo(11, 6, 8, -3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.strokeStyle = "rgba(150, 185, 185, 0.26)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-4, -2);
-    ctx.lineTo(-3, 11);
-    ctx.stroke();
-
-    const armSwing = moving ? -stride * 0.8 : 0;
-    if (repairing) {
-      ctx.strokeStyle = "#2b4147";
-      ctx.lineWidth = 3.6;
-      ctx.beginPath();
-      ctx.moveTo(4, -1);
-      ctx.lineTo(10, 6);
-      ctx.stroke();
-      ctx.strokeStyle = "#d8b46a";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(10, 6);
-      ctx.lineTo(14, 10);
-      ctx.stroke();
-      ctx.fillStyle = Math.sin(time * 30) > 0 ? "#fff1a3" : "#e5b66d";
-      ctx.beginPath();
-      ctx.arc(14, 10, 1.6, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (this.beaconActive) {
-      ctx.strokeStyle = "#2b4147";
-      ctx.lineWidth = 3.6;
-      ctx.beginPath();
-      ctx.moveTo(-5, -1);
-      ctx.lineTo(-9, -8);
-      ctx.moveTo(5, -1);
-      ctx.lineTo(9, -8);
-      ctx.stroke();
-      ctx.fillStyle = "#e2b78b";
-      ctx.beginPath();
-      ctx.arc(-9, -9, 2.2, 0, Math.PI * 2);
-      ctx.arc(9, -9, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.strokeStyle = "#2b4147";
-      ctx.lineWidth = 3.6;
-      ctx.beginPath();
-      ctx.moveTo(-6, -1);
-      ctx.lineTo(-7 + armSwing, 9);
-      ctx.moveTo(6, -1);
-      ctx.lineTo(7 + armSwing, 9);
-      ctx.stroke();
-      ctx.fillStyle = "#e2b78b";
-      ctx.beginPath();
-      ctx.arc(-7 + armSwing, 10, 2.2, 0, Math.PI * 2);
-      ctx.arc(7 + armSwing, 10, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.fillStyle = "#d6a35c";
-    ctx.beginPath();
-    ctx.roundRect(-7, -5, 14, 4, 2);
-    ctx.fill();
-    const flutter = Math.sin(time * 6 + facing) * 1.6;
-    ctx.strokeStyle = "#e0b06a";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-5, -3);
-    ctx.quadraticCurveTo(-12, flutter, -13.5, 6 + flutter);
-    ctx.stroke();
-
-    ctx.fillStyle = "#e2b78b";
-    ctx.beginPath();
-    ctx.arc(0, -10, 6.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#d9d1bd";
-    ctx.beginPath();
-    ctx.arc(0, -13, 7.6, Math.PI * 0.95, Math.PI * 2.05);
-    ctx.lineTo(6.5, -9);
-    ctx.lineTo(-6.2, -9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#b9ae97";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-7, -9.5);
-    ctx.lineTo(7.5, -9.5);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(90, 60, 45, 0.55)";
-    ctx.beginPath();
-    ctx.arc(4, -10.5, 0.9, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (!repairing && !this.beaconActive) {
-      ctx.fillStyle = "rgba(255, 220, 140, 0.9)";
-      ctx.beginPath();
-      ctx.arc(8 + armSwing, 11, 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.restore();
-
-    if (p.invulnerable > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = `rgba(255, 236, 170, ${0.14 + Math.abs(Math.sin(time * 12)) * 0.2})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 2, 18, 22, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  drawVictoryEffects() {
-    const victory = this.victoryFx;
-    if (!victory || victory.timer <= 0) return;
-    const total = this.reducedMotion ? 1.4 : 3.4;
-    const progress = 1 - victory.timer / total;
-    const strength = Math.min(1, victory.timer / 1.2);
-
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-
-    const warm = ctx.createRadialGradient(WIDTH / 2, 280, 40, WIDTH / 2, 280, 620);
-    warm.addColorStop(0, `rgba(255, 222, 150, ${0.08 * strength})`);
-    warm.addColorStop(0.6, `rgba(255, 210, 130, ${0.03 * strength})`);
-    warm.addColorStop(1, "rgba(255, 210, 130, 0)");
-    ctx.fillStyle = warm;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-    const x = this.lighthouse.x;
-    const y = this.lighthouse.y - 51;
-    for (let ray = 0; ray < 12; ray += 1) {
-      const angle = ray * Math.PI / 6 + progress * 0.7;
-      const length = 180 + (ray % 3) * 90;
-      ctx.strokeStyle = `rgba(255, 233, 168, ${0.05 * strength})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x + Math.cos(angle) * 26, y + Math.sin(angle) * 26);
-      ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
-      ctx.stroke();
-    }
-
-    for (let ring = 0; ring < 3; ring += 1) {
-      const phase = (progress * 1.6 + ring * 0.33) % 1;
-      const radius = 24 + phase * 250;
-      ctx.strokeStyle = `rgba(255, 235, 170, ${(1 - phase) * 0.16 * strength})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-
-
-  updateBrokenBeaconSystems(dt) {
-    if (this.levelNumber !== 3) return;
-
-    const gen = this.components.generator.repaired;
-    const panel = this.components.panel.repaired;
-    const mech = this.components.mechanism.repaired;
-
-    if (!gen) {
-      this.powerState = "offline";
-      this.powerStage = 0;
-    } else if (!panel) {
-      this.powerState = "restoring";
-      this.powerStage = 1;
-    } else if (!mech) {
-      this.powerState = "restoring";
-      this.powerStage = 2;
-    } else {
-      if (!this.powerInterruptedOnce) {
-        this.powerInterruptionTimer -= dt;
-        if (this.powerInterruptionTimer <= 12 && this.powerInterruptionTimer > 8) {
-          this.powerState = "warning";
-        } else if (this.powerInterruptionTimer <= 8 && this.powerInterruptionTimer > 0) {
-          this.powerState = "interrupted";
-          this.beaconCharge = 0;
-          this.powerResetProgress = 0;
-        } else if (this.powerInterruptionTimer <= 0) {
-          this.powerInterruptedOnce = true;
-          this.powerState = "normal";
-          this.powerStage = 3;
-          this.powerResetProgress = 100;
-        }
-      } else {
-        this.powerState = "normal";
-        this.powerStage = 3;
-      }
-    }
-
-    if (this.stormSpike.warning) {
-      this.stormSpike.timer -= dt;
-      if (this.stormSpike.timer <= 0) {
-        this.stormSpike.warning = false;
-        this.stormSpike.active = true;
-        this.stormSpike.duration = 7;
-        this.stormSpike.timer = 7;
-        this.weather.intensity = 1;
-        this.weather.rainSpeed = 600;
-        this.weather.wind = 82;
-      }
-    } else if (this.stormSpike.active) {
-      this.stormSpike.duration -= dt;
-      if (this.stormSpike.duration <= 0) {
-        this.stormSpike.active = false;
-        this.stormSpike.warning = false;
-        this.stormSpike.timer = 20;
-        this.weather.intensity = 0.92;
-        this.weather.rainSpeed = 520;
-        this.weather.wind = 68;
-      }
-    } else {
-      this.stormSpike.timer -= dt;
-      if (this.stormSpike.timer <= 0) {
-        this.stormSpike.warning = true;
-        this.stormSpike.timer = 5;
-        GameAudio?.surgeWarning?.();
-      }
-    }
-
-    const objective = document.getElementById("hudObjective");
-    if (objective) {
-      if (!gen) objective.textContent = "STAGE 1 — RESTORE THE ELECTRICAL GENERATOR";
-      else if (!panel) objective.textContent = "STAGE 2 — RESTORE THE POWER CONTROL PANEL";
-      else if (!mech) objective.textContent = "STAGE 3 — REPAIR THE ROTATING MECHANISM";
-      else if (this.powerState === "warning") objective.textContent = "WARNING — POWER INTERRUPTION INCOMING";
-      else if (this.powerState === "interrupted") objective.textContent = "POWER DOWN — STAND BY FOR AUTOMATIC RESET";
-      else if (this.powerState === "normal") objective.textContent = "POWER RESTORED — ACTIVATE AND ALIGN THE BEACON";
-    }
-  }
-
-  updateFinalStormSystems(dt) {
-    if (!this.finalStorm.active) return;
-
-    const fs = this.finalStorm;
-    const allRepaired = this.components.generator.repaired && this.components.panel.repaired && this.components.mechanism.repaired;
-
-    if (allRepaired) {
-      fs.powerReady = true;
-      this.powerState = "online";
-      fs.targetAngle = 0;
-
-      if (this.beaconActive) {
-        const angleDifference = Math.atan2(Math.sin(this.beaconAngle - fs.targetAngle), Math.cos(this.beaconAngle - fs.targetAngle));
-        if (Math.abs(angleDifference) < 0.22) {
-          fs.alignment = Math.min(100, fs.alignment + dt * 24);
-        } else {
-          fs.alignment = Math.max(0, fs.alignment - dt * 10);
-        }
-      } else {
-        fs.alignment = Math.max(0, fs.alignment - dt * 4);
-      }
-
-      const objective = document.getElementById("hudObjective");
-      if (objective) objective.textContent = `ALIGN THE BEACON EAST — ${Math.round(fs.alignment)}%`;
-    } else {
-      fs.powerReady = false;
-      fs.alignment = 0;
-      if (!this.components.generator.repaired) this.powerState = "offline";
-      else if (!this.components.panel.repaired) this.powerState = "restoring";
-      else if (!this.components.mechanism.repaired) this.powerState = "restoring";
-
-      const objective = document.getElementById("hudObjective");
-      if (objective) {
-        if (!this.components.generator.repaired) objective.textContent = "STAGE 1 — RESTORE THE ELECTRICAL GENERATOR";
-        else if (!this.components.panel.repaired) objective.textContent = "STAGE 2 — RESTORE THE POWER CONTROL PANEL";
-        else objective.textContent = "STAGE 3 — REPAIR THE ROTATING MECHANISM";
-      }
-    }
-
-    if (fs.surgeWarning) {
-      fs.surgeTimer -= dt;
-      if (fs.surgeTimer <= 0) {
-        fs.surgeWarning = false;
-        fs.surgeActive = true;
-        fs.surgeDuration = 5.5;
-        fs.surgeTimer = 5.5;
-        this.weather.intensity = 1;
-        this.weather.rainSpeed = 680;
-        this.weather.wind = 96;
-        this.hazards.ocean.dangerDuration = 1.35;
-      }
-    } else if (fs.surgeActive) {
-      fs.surgeDuration -= dt;
-      if (fs.surgeDuration <= 0) {
-        fs.surgeActive = false;
-        fs.survivedSurge = true;
-        fs.surgeTimer = 18;
-        this.weather.intensity = 1;
-        this.weather.rainSpeed = 610;
-        this.weather.wind = 82;
-        this.hazards.ocean.dangerDuration = 1.05;
-      }
-    } else {
-      fs.surgeTimer -= dt;
-      if (fs.surgeTimer <= 0) {
-        fs.surgeWarning = true;
-        fs.surgeTimer = 4;
-        GameAudio?.surgeWarning?.();
-      }
-    }
-
-    if (fs.alignment >= 100) {
-      fs.victoryTimer += dt;
-      if (fs.victoryTimer >= 1.1) {
-        this.operational = true;
-        this.beaconActive = true;
-        this.beaconAngle = fs.targetAngle;
-        this.beaconCharge = 100;
-        this.finalizeRun();
-        if (this.__beaconSoundOn) {
-          this.__beaconSoundOn = false;
-          GameAudio?.beaconStop?.();
-        }
-        GameAudio?.lighthouseActivated?.();
-        this.state = GameState.WIN;
-        try { localStorage.setItem("lighthouseKeeper.campaignCompleted.v1", "true"); } catch (_) {}
-      }
-    } else {
-      fs.victoryTimer = 0;
-    }
-  }
-
-  drawBrokenBeaconWarnings() {
-    if (this.levelNumber !== 3 && this.levelNumber !== 4) return;
-
-    ctx.save();
-    ctx.textAlign = "right";
-    ctx.font = "800 10px Trebuchet MS";
-    ctx.fillStyle = this.stormSpike?.warning || this.finalStorm?.surgeWarning
-      ? "rgba(255, 180, 120, 0.95)"
-      : "rgba(205, 225, 220, 0.72)";
-    ctx.fillText(
-      this.levelNumber === 3
-        ? (this.stormSpike?.warning ? "STORM SURGE WARNING" : "BROKEN BEACON")
-        : (this.finalStorm?.surgeWarning ? "FINAL SURGE WARNING" : "FINAL STORM"),
-      WIDTH - 18,
-      32
-    );
-    ctx.restore();
-  }
 }
 
 const game = new LighthouseGame();
@@ -3517,15 +2246,51 @@ window.addEventListener("DOMContentLoaded", () => {
   if (restartButton) restartButton.addEventListener("click", () => game.start());
 });
 
+let _lastHudUpdate = 0;
+let _lastRenderTime = 0;
+
 function gameLoop(timestamp) {
   const dt = Math.min((timestamp - game.lastTime) / 1000 || 0, 0.033);
   game.lastTime = timestamp;
+
+  if (document.hidden) {
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+
   game.update(dt);
   if (typeof game.updateVisuals === "function") game.updateVisuals(dt);
-  if (typeof game.updateHud === "function") game.updateHud();
+
+  if (timestamp - _lastHudUpdate >= 100) {
+    _lastHudUpdate = timestamp;
+    if (typeof game.updateHud === "function") game.updateHud();
+  }
+
   if (game.elapsed >= game.levelDuration && game.state === GameState.PLAYING) game.state = GameState.LOSE;
-  game.render();
+
+  const renderInterval = game.state === GameState.PLAYING ? 16 : 33;
+  if (timestamp - _lastRenderTime >= renderInterval) {
+    _lastRenderTime = timestamp;
+    game.render();
+  }
   requestAnimationFrame(gameLoop);
 }
 
 requestAnimationFrame(gameLoop);
+
+const MAX_DEVICE_PIXEL_RATIO = 2;
+
+function resizeCanvasForDisplay() {
+  const dpr = Math.max(1, Math.min(MAX_DEVICE_PIXEL_RATIO, window.devicePixelRatio || 1));
+  const targetWidth = Math.round(WIDTH * dpr);
+  const targetHeight = Math.round(HEIGHT * dpr);
+  if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+}
+
+resizeCanvasForDisplay();
+window.addEventListener("resize", resizeCanvasForDisplay, { passive: true });

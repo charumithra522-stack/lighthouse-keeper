@@ -745,6 +745,28 @@
       openLevelSelect(game.state === GameState.PAUSED ? "pause" : "gameplay");
     });
 
+    let uiSyncFrame = 0;
+    let lastUiSync = 0;
+    const syncUi = (timestamp) => {
+      if (timestamp - lastUiSync >= 100) {
+        lastUiSync = timestamp;
+        const state = game.state;
+        if (state === GameState.WIN) {
+          if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "victory") showVictory();
+        } else if (state === GameState.LOSE) {
+          if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "gameover") showGameOver();
+        } else if (state === GameState.PAUSED) {
+          if (currentScreen === "gameplay") showPause();
+        } else if (state === GameState.PLAYING) {
+          if (currentScreen === "pause" || currentScreen === "gameover" || currentScreen === "victory") showGameplay();
+        }
+        lastGameState = state;
+        updateHudLabels();
+      }
+      uiSyncFrame = requestAnimationFrame(syncUi);
+    };
+    uiSyncFrame = requestAnimationFrame(syncUi);
+
     window.addEventListener("keydown", event => {
       if (event.code !== "Escape") return;
       if (currentScreen === "settings") {
@@ -769,26 +791,5 @@
         game.togglePause();
       }
     });
-
-    setInterval(() => {
-      const state = game.state;
-      if (state === GameState.WIN) {
-        if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "victory") {
-          showVictory();
-        }
-      } else if (state === GameState.LOSE) {
-        if (currentScreen === "gameplay" || currentScreen === "pause" || currentScreen === "gameover") {
-          showGameOver();
-        }
-      } else if (state === GameState.PAUSED) {
-        if (currentScreen === "gameplay") showPause();
-      } else if (state === GameState.PLAYING) {
-        if (currentScreen === "pause" || currentScreen === "gameover" || currentScreen === "victory") {
-          showGameplay();
-        }
-      }
-      lastGameState = state;
-      updateHudLabels();
-    }, 100);
   });
 })();
